@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -48,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -72,6 +75,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,6 +115,8 @@ import com.admiral456.purecast.server.TvPairingResult
 import com.admiral456.purecast.server.TvRemoteAction
 import com.admiral456.purecast.server.TvPairingDeepLink
 import com.admiral456.purecast.server.TvPairingLaunch
+import com.admiral456.purecast.settings.AppearanceMode
+import com.admiral456.purecast.settings.PureCastPreferences
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,7 +128,7 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_SELECTED_MEDIA = 150
 
-private enum class PureCastTab { GALLERY, TELEVISION, PLAYBACK, SHARED }
+private enum class PureCastTab { GALLERY, TELEVISION, PLAYBACK, SHARED, SETTINGS }
 private const val MAX_GALLERY_SCAN_ITEMS = 250
 
 private val PureCastLight = lightColorScheme(
@@ -149,14 +155,25 @@ private val PureCastDark = darkColorScheme(
 
 class MainActivity : ComponentActivity() {
     private var pairingLaunch by mutableStateOf<TvPairingLaunch?>(null)
+    private var appearanceMode by mutableStateOf(AppearanceMode.SYSTEM)
+    private val preferences by lazy { PureCastPreferences(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appearanceMode = preferences.appearanceMode()
         pairingLaunch = TvPairingDeepLink.parse(intent?.dataString)
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) PureCastDark else PureCastLight) {
+            val useDarkColors = appearanceMode.usesDarkColors(isSystemInDarkTheme())
+            MaterialTheme(colorScheme = if (useDarkColors) PureCastDark else PureCastLight) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    PureCastScreen(pairingLaunch)
+                    PureCastScreen(
+                        initialPairing = pairingLaunch,
+                        appearanceMode = appearanceMode,
+                        onAppearanceModeChange = { mode ->
+                            appearanceMode = mode
+                            preferences.setAppearanceMode(mode)
+                        }
+                    )
                 }
             }
         }
@@ -182,10 +199,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPairingLaunch? = null) {
+private fun PureCastScreen(
+    initialPairing: com.admiral456.purecast.server.TvPairingLaunch? = null,
+    appearanceMode: AppearanceMode,
+    onAppearanceModeChange: (AppearanceMode) -> Unit
+) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
+    val appVersion = remember(appContext) {
+        runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Neznámá"
+    }
     var selectedTab by remember { mutableStateOf(if (initialPairing == null) PureCastTab.GALLERY else PureCastTab.PLAYBACK) }
     val discovery = remember { DlnaDiscovery(appContext) }
     val controller = remember { DlnaController(appContext) }
@@ -1874,6 +1900,93 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
                 }
             }
         }
+
+        if (selectedTab == PureCastTab.SETTINGS) item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SectionTitle("Nastavení", "Uprav vzhled a zkontroluj informace o aplikaci.")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Vzhled", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Zvol, jestli má PureCast sledovat nastavení telefonu, nebo používat pevné světlé či tmavé barvy.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(modifier = Modifier.selectableGroup()) {
+                            AppearanceMode.entries.forEach { mode ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = appearanceMode == mode,
+                                            onClick = { onAppearanceModeChange(mode) },
+                                            role = Role.RadioButton
+                                        )
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected = appearanceMode == mode, onClick = null)
+                                    Text(mode.title, style = MaterialTheme.typography.bodyLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Přístup ke galerii", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            galleryAccess.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Povolení můžeš kdykoli změnit v nastavení Androidu. Systémový výběr fotek a správce souborů zůstávají dostupné i bez přístupu k celé galerii.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { openGalleryAppSettings() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Otevřít oprávnění aplikace") }
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("O aplikaci", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("PureCast · verze $appVersion", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Média se přenášejí přímo přes místní Wi-Fi. PureCast je automaticky nekomprimuje ani nepřevádí.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
     }
     NavigationBar {
         NavigationBarItem(
@@ -1899,6 +2012,12 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
             onClick = { selectedTab = PureCastTab.SHARED },
             icon = { Text("⇄") },
             label = { Text("Sdílení", maxLines = 1) }
+        )
+        NavigationBarItem(
+            selected = selectedTab == PureCastTab.SETTINGS,
+            onClick = { selectedTab = PureCastTab.SETTINGS },
+            icon = { Text("⚙") },
+            label = { Text("Nastavení", maxLines = 1) }
         )
     }
     }
@@ -1994,3 +2113,4 @@ private fun formatSize(bytes: Long?): String {
     }
     return String.format(Locale.getDefault(), "%.1f %s", value, units[unit])
 }
+
