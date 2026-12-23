@@ -16,8 +16,6 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
-import java.io.IOException
-import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -281,9 +279,9 @@ class LocalMediaServer(private val context: Context) : Closeable {
 
                 if (method == "HEAD") return
                 descriptor.createInputStream().use { stream ->
-                    skipFully(stream, start)
+                    MediaStreamTransfer.skipExactly(stream, start)
                     if (contentLength >= 0L) {
-                        copyExactly(stream, output, contentLength)
+                        MediaStreamTransfer.copyExactly(stream, output, contentLength)
                     } else {
                         stream.copyTo(output, BUFFER_SIZE)
                     }
@@ -584,30 +582,6 @@ class LocalMediaServer(private val context: Context) : Closeable {
             output.flush()
         } catch (_: Exception) {
             writeSimpleResponse(socket, 500, "QR Encoding Failed")
-        }
-    }
-
-    private fun skipFully(input: InputStream, bytes: Long) {
-        var remaining = bytes
-        while (remaining > 0L) {
-            val skipped = input.skip(remaining)
-            if (skipped > 0L) {
-                remaining -= skipped
-            } else {
-                if (input.read() < 0) throw IOException("Soubor skončil před požadovaným rozsahem.")
-                remaining--
-            }
-        }
-    }
-
-    private fun copyExactly(input: InputStream, output: BufferedOutputStream, length: Long) {
-        var remaining = length
-        val buffer = ByteArray(BUFFER_SIZE)
-        while (remaining > 0L) {
-            val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-            if (read < 0) throw IOException("Zdrojový soubor skončil před koncem přenosu.")
-            output.write(buffer, 0, read)
-            remaining -= read
         }
     }
 

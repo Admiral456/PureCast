@@ -8,4 +8,5 @@
 - Added unit tests for appearance selection and unknown preference fallback.
 - Return `416 Range Not Satisfiable` for byte-range requests against known empty media.
 - Add unit coverage for byte-range response decisions when resource size is known or unknown.
+- Test exact stream copies, bounded ranges, providers with no-op skip or zero-byte reads, and early source termination.
 

@@ -7,6 +7,7 @@
 - Cover appearance selection and fallback behavior with unit tests.
 - Return `416 Range Not Satisfiable` for byte-range requests against known empty media.
 - Test range response decisions for valid, malformed and unknown-length resources.
+- Test byte-for-byte stream copies and handling of providers with no-op skips, zero-byte reads or early EOF.
 
 ## 0.24.0 — Safe cached gallery thumbnails
 - Skip native video-frame decoding for gallery previews; on Android versions without provider video thumbnails, show a placeholder instead of invoking OEM codecs.

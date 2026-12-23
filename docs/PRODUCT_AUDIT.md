@@ -13,7 +13,7 @@ Reviewed the `main` branch at `aeb87a6` (PureCast 0.24.0) before implementation.
 ### High
 
 - Physical TV interoperability remains unverified in this checkout. CI can confirm builds, unit tests and APK contents, but cannot prove playback against a particular Samsung, LG or other TV model and firmware.
-- The local HTTP media server and shared-queue API have unit-level policy coverage but no end-to-end tests for large files, slow clients, interrupted Wi-Fi or disconnect cleanup. These checks need Android/network instrumentation and remain a roadmap item.
+- The local HTTP media server and shared-queue API have unit-level range and stream-copy coverage but no end-to-end tests for slow clients, interrupted Wi-Fi or disconnect cleanup. These checks need Android/network instrumentation and remain a roadmap item.
 
 ### Medium
 
