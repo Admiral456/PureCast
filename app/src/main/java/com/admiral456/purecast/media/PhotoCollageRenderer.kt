@@ -113,7 +113,6 @@ object PhotoCollageRenderer {
                     decoder.setTargetSampleSize(
                         sampleSize(info.size.width, info.size.height, targetWidth, targetHeight)
                     )
-                    decoder.isMutable = false
                 }
             }.getOrNull()
             if (decoded != null) return decoded
