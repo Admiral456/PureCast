@@ -284,13 +284,9 @@ private fun PureCastScreen(
     var collageLayout by remember { mutableStateOf(PhotoCollageLayout.AUTO) }
     var generatedCollageFile by remember { mutableStateOf<File?>(null) }
     val currentAmbientJob by rememberUpdatedState(ambientJob)
-    val currentCollageFile by rememberUpdatedState(generatedCollageFile)
 
     DisposableEffect(Unit) {
-        onDispose {
-            currentAmbientJob?.cancel()
-            currentCollageFile?.delete()
-        }
+        onDispose { currentAmbientJob?.cancel() }
     }
 
     val activeDevice = devices.firstOrNull { it.id == selectedDeviceId }
