@@ -552,6 +552,12 @@ private fun PureCastScreen(
     }
 
     fun playOn(device: DlnaDevice, file: MediaFile) {
+        if (ambientActive) {
+            ambientJob?.cancel()
+            ambientJob = null
+            ambientActive = false
+            ambientPaused = false
+        }
         scope.launch { playOnNow(device, file) }
     }
 
@@ -808,7 +814,7 @@ private fun PureCastScreen(
         scope.launch {
             busyLabel = "Ambient Mode"
             isError = false
-            status = "Připravuji digitální fotorámeček pro televizní prohlížeč…"
+            status = "Připravuji automatickou prezentaci pro televizní prohlížeč…"
             try {
                 PureCastPlaybackService.start(appContext)
                 val url = withContext(Dispatchers.IO) {
@@ -831,7 +837,7 @@ private fun PureCastScreen(
                 transportInfo = null
                 positionInfo = null
                 selectedTab = PureCastTab.PLAYBACK
-                status = "Digitální fotorámeček je připraven. Otevři zobrazený odkaz v prohlížeči televize."
+                status = "Automatická prezentace je připravena. Otevři zobrazený odkaz v prohlížeči televize."
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -896,6 +902,10 @@ private fun PureCastScreen(
     }
 
     fun prepareBrowser(file: MediaFile) {
+        ambientJob?.cancel()
+        ambientJob = null
+        ambientActive = false
+        ambientPaused = false
         val existingQueueIndex = playbackQueue.indexOfFirst { it.uri == file.uri }
         if (existingQueueIndex < 0) {
             playbackQueue.add(file)
@@ -1858,10 +1868,10 @@ private fun PureCastScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(onClick = { showAmbientDialog = true },
-                            enabled = selectedFiles.any { it.isPlayableMedia } && busyLabel == null,
+                            enabled = selectedFiles.any { it.isPlayableMedia } && busyLabel == null && !ambientActive,
                             modifier = Modifier.weight(1f)) { Text("Prezentace") }
                         OutlinedButton(onClick = { showCollageDialog = true },
-                            enabled = selectedFiles.count { it.isImage } >= 2 && busyLabel == null,
+                            enabled = selectedFiles.count { it.isImage } >= 2 && busyLabel == null && !ambientActive,
                             modifier = Modifier.weight(1f)) { Text("Foto koláž") }
                     }
                     if (ambientActive) {
@@ -2178,7 +2188,7 @@ private fun PureCastScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = { playPreviousSharedEntry() },
-                                    enabled = busyLabel == null && sharedSnapshot?.let {
+                                    enabled = busyLabel == null && !ambientActive && sharedSnapshot?.let {
                                         GroupQueueLogic.previousEntry(it.entries, playingSharedEntryId) != null
                                     } == true,
                                     modifier = Modifier.weight(1f),
@@ -2186,7 +2196,7 @@ private fun PureCastScreen(
                                 ) { Text("Předchozí ve sdílené frontě") }
                                 OutlinedButton(
                                     onClick = { playNextSharedEntry() },
-                                    enabled = busyLabel == null && sharedSnapshot?.let {
+                                    enabled = busyLabel == null && !ambientActive && sharedSnapshot?.let {
                                         GroupQueueLogic.nextEntry(it.entries, playingSharedEntryId) != null
                                     } == true,
                                     modifier = Modifier.weight(1f),
@@ -2197,13 +2207,13 @@ private fun PureCastScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { playPreviousQueueItem() },
-                                enabled = busyLabel == null && queueCurrentIndex > 0,
+                                enabled = busyLabel == null && !ambientActive && queueCurrentIndex > 0,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Předchozí") }
                             OutlinedButton(
                                 onClick = { playNextQueueItem() },
-                                enabled = busyLabel == null && queueCurrentIndex < playbackQueue.lastIndex,
+                                enabled = busyLabel == null && !ambientActive && queueCurrentIndex < playbackQueue.lastIndex,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Další") }
@@ -2212,13 +2222,13 @@ private fun PureCastScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { runPlaybackAction("Přehrávání pozastaveno.") { controller.pause(it) } },
-                                enabled = busyLabel == null,
+                                enabled = busyLabel == null && !ambientActive,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Pozastavit") }
                             OutlinedButton(
                                 onClick = { runPlaybackAction("Pokračuji v přehrávání.") { controller.resume(it) } },
-                                enabled = busyLabel == null,
+                                enabled = busyLabel == null && !ambientActive,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Pokračovat") }
@@ -2236,7 +2246,7 @@ private fun PureCastScreen(
                                         positionInfo = null
                                     }
                                 },
-                                enabled = busyLabel == null,
+                                enabled = busyLabel == null && !ambientActive,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Zastavit") }
@@ -2250,7 +2260,7 @@ private fun PureCastScreen(
                                     status = "Stav televize byl aktualizován."
                                 }
                             },
-                            enabled = busyLabel == null,
+                            enabled = busyLabel == null && !ambientActive,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Obnovit stav přehrávání") }
                         transportInfo?.let {
@@ -2272,7 +2282,7 @@ private fun PureCastScreen(
                                     value = seekPreviewSeconds.coerceIn(0f, maxPosition),
                                     onValueChange = { seekPreviewSeconds = it },
                                     valueRange = 0f..maxPosition,
-                                    enabled = busyLabel == null,
+                                    enabled = busyLabel == null && !ambientActive,
                                     onValueChangeFinished = {
                                         val target = seekPreviewSeconds.toLong().coerceIn(0L, duration)
                                         runPlaybackAction("Posouvám video na " + formatPlaybackTime(target)) {

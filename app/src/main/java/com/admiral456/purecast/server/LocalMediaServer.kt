@@ -675,6 +675,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
                     video.onended = null;
                     video.onerror = null;
                     video.onloadeddata = null;
+                    video.onplay = null;
                     video.removeAttribute('src');
                     video.load();
                     video.classList.remove('shown');
@@ -718,9 +719,16 @@ class LocalMediaServer(private val context: Context) : Closeable {
                         video.classList.add('shown');
                         notice.classList.remove('visible');
                       };
+                      video.onplay = () => {
+                        notice.classList.remove('visible');
+                        paused = false;
+                        toggle.textContent = 'Pozastavit';
+                      };
                       video.onerror = () => {
-                        notice.textContent = 'Toto video se v televizoru nepodařilo přehrát. Zkus další položku.';
+                        notice.textContent = 'Toto video se v televizoru nepodařilo přehrát. Zkouším další položku…';
                         notice.classList.add('visible');
+                        clearTimer();
+                        timer = window.setTimeout(advance, 7_000);
                       };
                       video.onended = () => advance();
                       video.src = item.url;
@@ -827,12 +835,12 @@ class LocalMediaServer(private val context: Context) : Closeable {
         """.trimIndent().toByteArray(Charsets.UTF_8)
         val output = BufferedOutputStream(socket.getOutputStream())
         output.write(
-            ("HTTP/1.1 200 OK\\r\\n" +
-                "Content-Type: text/html; charset=utf-8\\r\\n" +
-                "Content-Length: ${html.size}\\r\\n" +
-                "Cache-Control: no-store\\r\\n" +
-                "X-Content-Type-Options: nosniff\\r\\n" +
-                "Connection: close\\r\\n\\r\\n").toByteArray(Charsets.US_ASCII)
+            ("HTTP/1.1 200 OK\r\n" +
+                "Content-Type: text/html; charset=utf-8\r\n" +
+                "Content-Length: ${html.size}\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
+                "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
         )
         if (method != "HEAD") output.write(html)
         output.flush()
