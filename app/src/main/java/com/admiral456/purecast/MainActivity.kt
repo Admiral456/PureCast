@@ -2182,7 +2182,11 @@ private fun PureCastScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Připojení televizoru", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "Otevři odkaz v prohlížeči televize. U videa můžeš naskenovat QR kód fotoaparátem telefonu nebo ručně zadat jednorázový kód.",
+                                    if (playingTitle?.startsWith("Ambient Mode") == true) {
+                                        "Otevři odkaz přímo v internetovém prohlížeči televizoru. Na obrazovce se spustí automatická prezentace fotografií."
+                                    } else {
+                                        "Otevři odkaz v prohlížeči televize. U videa můžeš naskenovat QR kód fotoaparátem telefonu nebo ručně zadat jednorázový kód."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
