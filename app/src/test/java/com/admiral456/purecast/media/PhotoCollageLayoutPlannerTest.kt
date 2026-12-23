@@ -28,6 +28,18 @@ class PhotoCollageLayoutPlannerTest {
     }
 
     @Test
+    fun everySupportedLayoutFillsTheCanvasWithoutEmptyBands() {
+        PhotoCollageLayout.values().forEach { layout ->
+            for (count in layout.minPhotos..layout.maxPhotos) {
+                val area = PhotoCollageLayoutPlanner.plan(layout, count).sumOf { cell ->
+                    (cell.right - cell.left).toDouble() * (cell.bottom - cell.top).toDouble()
+                }
+                assertEquals(1.0, area, 0.0001)
+            }
+        }
+    }
+
+    @Test
     fun presetCellsDoNotOverlap() {
         PhotoCollageLayout.values()
             .filter { it != PhotoCollageLayout.AUTO }

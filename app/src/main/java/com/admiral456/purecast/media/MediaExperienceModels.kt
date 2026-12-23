@@ -16,7 +16,7 @@ enum class PhotoCollageLayout(
     THREE_ASYMMETRIC("Tři fotografie – asymetricky", 3, 3),
     GRID_2X2("Mřížka 2 × 2", 2, 4),
     GRID_3X2("Mřížka 3 × 2", 2, 6),
-    FEATURED("Jedna hlavní a tři menší", 2, 4),
+    FEATURED("Jedna hlavní a tři menší", 4, 4),
     AUTO("Automatické rozložení", 2, 6)
 }
 
@@ -52,20 +52,55 @@ object PhotoCollageLayoutPlanner {
                 PhotoCollageCell(0.62f, 0f, 1f, 0.5f),
                 PhotoCollageCell(0.62f, 0.5f, 1f, 1f)
             )
-            PhotoCollageLayout.GRID_2X2 -> listOf(
-                PhotoCollageCell(0f, 0f, 0.5f, 0.5f),
-                PhotoCollageCell(0.5f, 0f, 1f, 0.5f),
-                PhotoCollageCell(0f, 0.5f, 0.5f, 1f),
-                PhotoCollageCell(0.5f, 0.5f, 1f, 1f)
-            )
-            PhotoCollageLayout.GRID_3X2 -> listOf(
-                PhotoCollageCell(0f, 0f, 1f / 3f, 0.5f),
-                PhotoCollageCell(1f / 3f, 0f, 2f / 3f, 0.5f),
-                PhotoCollageCell(2f / 3f, 0f, 1f, 0.5f),
-                PhotoCollageCell(0f, 0.5f, 1f / 3f, 1f),
-                PhotoCollageCell(1f / 3f, 0.5f, 2f / 3f, 1f),
-                PhotoCollageCell(2f / 3f, 0.5f, 1f, 1f)
-            )
+            PhotoCollageLayout.GRID_2X2 -> when (photoCount) {
+                2 -> listOf(
+                    PhotoCollageCell(0f, 0f, 0.5f, 1f),
+                    PhotoCollageCell(0.5f, 0f, 1f, 1f)
+                )
+                3 -> listOf(
+                    PhotoCollageCell(0f, 0f, 0.5f, 1f),
+                    PhotoCollageCell(0.5f, 0f, 1f, 0.5f),
+                    PhotoCollageCell(0.5f, 0.5f, 1f, 1f)
+                )
+                else -> listOf(
+                    PhotoCollageCell(0f, 0f, 0.5f, 0.5f),
+                    PhotoCollageCell(0.5f, 0f, 1f, 0.5f),
+                    PhotoCollageCell(0f, 0.5f, 0.5f, 1f),
+                    PhotoCollageCell(0.5f, 0.5f, 1f, 1f)
+                )
+            }
+            PhotoCollageLayout.GRID_3X2 -> when (photoCount) {
+                2 -> listOf(
+                    PhotoCollageCell(0f, 0f, 0.5f, 1f),
+                    PhotoCollageCell(0.5f, 0f, 1f, 1f)
+                )
+                3 -> listOf(
+                    PhotoCollageCell(0f, 0f, 1f / 3f, 1f),
+                    PhotoCollageCell(1f / 3f, 0f, 2f / 3f, 1f),
+                    PhotoCollageCell(2f / 3f, 0f, 1f, 1f)
+                )
+                4 -> listOf(
+                    PhotoCollageCell(0f, 0f, 0.5f, 0.5f),
+                    PhotoCollageCell(0.5f, 0f, 1f, 0.5f),
+                    PhotoCollageCell(0f, 0.5f, 0.5f, 1f),
+                    PhotoCollageCell(0.5f, 0.5f, 1f, 1f)
+                )
+                5 -> listOf(
+                    PhotoCollageCell(0f, 0f, 1f / 3f, 0.5f),
+                    PhotoCollageCell(1f / 3f, 0f, 2f / 3f, 0.5f),
+                    PhotoCollageCell(2f / 3f, 0f, 1f, 0.5f),
+                    PhotoCollageCell(0f, 0.5f, 0.5f, 1f),
+                    PhotoCollageCell(0.5f, 0.5f, 1f, 1f)
+                )
+                else -> listOf(
+                    PhotoCollageCell(0f, 0f, 1f / 3f, 0.5f),
+                    PhotoCollageCell(1f / 3f, 0f, 2f / 3f, 0.5f),
+                    PhotoCollageCell(2f / 3f, 0f, 1f, 0.5f),
+                    PhotoCollageCell(0f, 0.5f, 1f / 3f, 1f),
+                    PhotoCollageCell(1f / 3f, 0.5f, 2f / 3f, 1f),
+                    PhotoCollageCell(2f / 3f, 0.5f, 1f, 1f)
+                )
+            }
             PhotoCollageLayout.FEATURED -> listOf(
                 PhotoCollageCell(0f, 0f, 0.64f, 1f),
                 PhotoCollageCell(0.64f, 0f, 1f, 1f / 3f),
