@@ -753,24 +753,25 @@ private fun PureCastScreen(
             status = "Vykresluji koláž z ${photos.size} fotografií…"
             var newCollage: MediaFile? = null
             try {
-                newCollage = PhotoCollageRenderer.create(appContext, photos, collageLayout)
+                val collage = PhotoCollageRenderer.create(appContext, photos, collageLayout)
+                newCollage = collage
                 generatedCollageFile?.delete()
-                generatedCollageFile = newCollage.uri.path?.let(::File)
+                generatedCollageFile = collage.uri.path?.let(::File)
 
                 val device = activeDevice
                 if (device != null) {
-                    playOnNow(device, newCollage)
+                    playOnNow(device, collage)
                 } else {
                     PureCastPlaybackService.start(appContext)
                     val server = PureCastRuntime.getMediaServer(appContext)
-                    val streamUrl = withContext(Dispatchers.IO) { server.publish(newCollage) }
+                    val streamUrl = withContext(Dispatchers.IO) { server.publish(collage) }
                     browserUrl = server.browserPlayerUrl(streamUrl)
                     browserPairingInput = ""
                     browserPairingError = null
                     browserPaired = false
                     playingDevice = null
-                    playingFile = newCollage
-                    playingTitle = newCollage.displayName
+                    playingFile = collage
+                    playingTitle = collage.displayName
                     playingSharedEntryId = null
                     transportInfo = null
                     positionInfo = null
