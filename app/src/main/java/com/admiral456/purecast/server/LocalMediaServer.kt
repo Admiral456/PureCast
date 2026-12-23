@@ -242,12 +242,10 @@ class LocalMediaServer(private val context: Context) : Closeable {
                     published.media.sizeBytes ?: -1L
                 }
                 val rangeHeader = headers["range"]
-                val isByteRange = rangeHeader?.startsWith("bytes=", ignoreCase = true) == true
-                val range = if (isByteRange && totalLength > 0L) {
-                    RangeParser.parse(rangeHeader, totalLength)
-                } else null
+                val rangePlan = RangeRequestPolicy.resolve(rangeHeader, totalLength)
+                val range = rangePlan.range
 
-                if (isByteRange && totalLength > 0L && range == null) {
+                if (rangePlan.unsatisfiable) {
                     val output = BufferedOutputStream(client.getOutputStream())
                     output.write(
                         ("HTTP/1.1 416 Range Not Satisfiable\r\n" +
@@ -720,3 +718,4 @@ class LocalMediaServer(private val context: Context) : Closeable {
         private val MEDIA_PATH = Regex("^/(media|tv|control|pair-qr)/([A-Za-z0-9_-]{12})$")
     }
 }
+

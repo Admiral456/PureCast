@@ -5,6 +5,8 @@
 - Keep gallery permission status and the Android app-permission shortcut available from Settings.
 - Show the installed app version and explain local direct-play behavior.
 - Cover appearance selection and fallback behavior with unit tests.
+- Return `416 Range Not Satisfiable` for byte-range requests against known empty media.
+- Test range response decisions for valid, malformed and unknown-length resources.
 
 ## 0.24.0 — Safe cached gallery thumbnails
 - Skip native video-frame decoding for gallery previews; on Android versions without provider video thumbnails, show a placeholder instead of invoking OEM codecs.
