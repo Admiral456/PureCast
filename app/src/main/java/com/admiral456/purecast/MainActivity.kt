@@ -500,7 +500,13 @@ private fun PureCastScreen(
         var compatibilityNote = "Kompatibilitu formátu se nepodařilo ověřit."
         status = "Připravuji přímý přenos: ${file.displayName}"
         return try {
-            val sinkProfiles = runCatching { controller.getSinkProtocolInfo(device) }.getOrNull()
+            val sinkProfiles = try {
+                controller.getSinkProtocolInfo(device)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
             compatibilityNote = when (DlnaCompatibility.evaluate(file.mimeType, sinkProfiles)) {
                 MediaCompatibility.SUPPORTED_MIME_TYPE ->
                     "Televize deklaruje podporu MIME typu ${file.mimeType}; kodek, FPS a HDR tím nejsou ověřené."
@@ -782,6 +788,7 @@ private fun PureCastScreen(
                 throw cancelled
             } catch (error: Exception) {
                 newCollage?.uri?.path?.let(::File)?.delete()
+                generatedCollageFile = null
                 isError = true
                 status = error.message ?: "Foto koláž se nepodařilo vytvořit."
             } finally {
@@ -1164,9 +1171,17 @@ private fun PureCastScreen(
                     Text("Dostupné fotografie: $availablePhotoCount")
                     Text("Doba zobrazení: ${ambientIntervalSeconds.roundToInt()} sekund", style = MaterialTheme.typography.labelLarge)
                     Slider(value = ambientIntervalSeconds, onValueChange = { ambientIntervalSeconds = it }, valueRange = 3f..60f, steps = 18)
-                    Text("Vzhled prezentace", style = MaterialTheme.typography.labelLarge)
-                    AmbientDisplayStyle.values().forEach { style ->
-                        FilterChip(selected = ambientStyle == style, onClick = { ambientStyle = style }, label = { Text(style.title) })
+                    if (activeDevice == null) {
+                        Text("Vzhled prezentace", style = MaterialTheme.typography.labelLarge)
+                        AmbientDisplayStyle.values().forEach { style ->
+                            FilterChip(selected = ambientStyle == style, onClick = { ambientStyle = style }, label = { Text(style.title) })
+                        }
+                    } else {
+                        Text(
+                            "Při přímém DLNA přenosu určuje vzhled fotografie televizor. Grafické styly jsou dostupné v režimu TV prohlížeče.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = ambientRepeat, onClick = { ambientRepeat = !ambientRepeat }, label = { Text("Opakovat") })

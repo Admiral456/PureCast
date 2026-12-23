@@ -159,6 +159,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
             }
             clientSockets.clear()
             mediaByToken.clear()
+            ambientSlideshows.clear()
         }
         val socket = ServerSocket()
         socket.reuseAddress = true
