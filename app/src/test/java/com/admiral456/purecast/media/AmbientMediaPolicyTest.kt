@@ -30,7 +30,7 @@ class AmbientMediaPolicyTest {
     fun videoCompletesWhenTimelineReachesItsEnd() {
         assertTrue(
             AmbientVideoCompletionPolicy.isComplete(
-                positionSeconds = 118L,
+                positionSeconds = 120L,
                 durationSeconds = 120L,
                 transportState = "PLAYING",
                 playbackWasObserved = true

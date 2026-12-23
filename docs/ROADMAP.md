@@ -1,5 +1,13 @@
 # PureCast roadmap
 
+## 0.28.0 — Mixed photo and video Ambient presentations
+- Allow Ambient Mode to include photos only, videos only, or a mixed playlist.
+- Advance photos using the configured interval and advance videos only when the TV reports completion or the browser video element fires `ended`.
+- Pause and resume active DLNA video playback with the presentation controls.
+- Preserve original media URIs and bytes; no video transcoding or thumbnail re-encoding is used in the presentation.
+- Add policy tests for media-mode selection and video-completion detection.
+
+
 ## 0.27.0 — Ambient Mode and Smart Photo Collages
 - Add timed photo rotation for DLNA renderers, including pause/resume, repeat and shuffle.
 - Add a dedicated TV-browser Ambient page with slideshow controls, progress, clock and selectable visual styles.

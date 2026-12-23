@@ -137,6 +137,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_SELECTED_MEDIA = 150
+private const val MAX_AMBIENT_STATUS_FAILURES = 4
+private const val MAX_AMBIENT_VIDEO_START_POLLS = 12
 
 private enum class PureCastTab { GALLERY, TELEVISION, PLAYBACK, SHARED, SETTINGS }
 private const val MAX_GALLERY_SCAN_ITEMS = 250

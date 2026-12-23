@@ -14,7 +14,7 @@ PureCast is an Android application for sending original photos and videos from p
 
 PureCast does not transcode, recompress, resize, or change the selected media. It serves the selected source URI and asks a compatible DLNA renderer or TV browser to play it. If the TV cannot decode the container, video codec, audio codec, frame rate, or HDR format, playback may fail. PureCast must report that limitation rather than silently lowering quality.
 
-## Current implementation — 0.27.0
+## Current implementation — 0.28.0
 
 - Kotlin + Jetpack Compose, Czech UI, system/light/dark appearance preference saved across app restarts, custom adaptive PureCast launcher icon.
 - Sender device detection for Samsung, Xiaomi, Redmi and generic Android.
@@ -42,6 +42,7 @@ PureCast does not transcode, recompress, resize, or change the selected media. I
 - Separate photo/video gallery filters with live counts and an adaptive grid of media cards; the hero header appears only on the Gallery screen.
 - Dedicated Settings screen for the saved appearance preference, current gallery permission status, Android app-permission settings shortcut and installed app version.
 - Ambient Mode digital photo frame with a timed slideshow, optional repeat and shuffle, selectable display styles and direct DLNA or TV-browser presentation.
+- Ambient presentations support photos, videos or mixed playlists. Photos advance on a configurable timer; videos advance only after the TV reports completion or the TV browser fires the video `ended` event.
 - Smart Photo Collages with two-to-six-photo layouts; the collage is rendered as a separate temporary JPEG and original photos remain unchanged.
 - Common video containers are identified by extension when Android providers return a generic or incorrect MIME type; original media bytes remain unchanged.
 - Dedicated bottom navigation for Gallery, TV, Playback, Shared Queue and Settings, with separate app sections and photo/video filters.

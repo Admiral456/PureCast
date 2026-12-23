@@ -39,5 +39,5 @@ object AmbientVideoCompletionPolicy {
             transportState?.trim()?.uppercase() in completedStates
     }
 
-    private const val VIDEO_END_TOLERANCE_SECONDS = 2L
+    private const val VIDEO_END_TOLERANCE_SECONDS = 0L
 }
