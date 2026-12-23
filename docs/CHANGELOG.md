@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.27.0
+- Added Ambient Mode for timed photo rotation through DLNA.
+- Added a TV-browser slideshow page with previous/next/pause/stop controls, progress, clock, repeat and shuffle behavior.
+- Added selectable Ambient display styles.
+- Added Smart Photo Collages with side-by-side, asymmetric, 2×2, 3×2, featured and automatic layouts.
+- Render collages to temporary JPEG files without modifying the original photographs.
+- Added unit tests for collage layout planning.
+- Added extended recognition for common video containers when providers return generic MIME types.
+
+
 ## 0.26.0
 
 - Added a Settings screen with saved System, Light and Dark appearance modes.

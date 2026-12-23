@@ -34,8 +34,23 @@ private data class PublishedMedia(
     val expiresAtMillis: Long
 )
 
+private data class AmbientPhoto(
+    val token: String,
+    val title: String
+)
+
+private data class PublishedAmbientSlideshow(
+    val photos: List<AmbientPhoto>,
+    val intervalSeconds: Int,
+    val repeat: Boolean,
+    val shuffle: Boolean,
+    val style: String,
+    val expiresAtMillis: Long
+)
+
 class LocalMediaServer(private val context: Context) : Closeable {
     private val mediaByToken = ConcurrentHashMap<String, PublishedMedia>()
+    private val ambientSlideshows = ConcurrentHashMap<String, PublishedAmbientSlideshow>()
     private val tvPairingRegistry = TvPairingRegistry()
     private val clientSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val clientExecutor: ExecutorService = ThreadPoolExecutor(
@@ -63,6 +78,45 @@ class LocalMediaServer(private val context: Context) : Closeable {
         tvPairingRegistry.create(token)
         pruneExpiredTokens()
         return "http://" + address.hostAddress + ":" + server.localPort + "/media/" + token
+    }
+
+    @Synchronized
+    fun publishAmbientSlideshow(
+        media: List<MediaFile>,
+        intervalSeconds: Int,
+        repeat: Boolean,
+        shuffle: Boolean,
+        style: String
+    ): String {
+        require(media.isNotEmpty()) { "Pro prezentaci vyber alespoň jednu fotografii." }
+        require(media.size <= MAX_AMBIENT_ITEMS) {
+            "Prezentace může obsahovat nejvýše $MAX_AMBIENT_ITEMS fotografií."
+        }
+        require(media.all { it.isImage }) { "Ambient prezentace přijímá pouze fotografie." }
+        require(intervalSeconds in MIN_AMBIENT_INTERVAL_SECONDS..MAX_AMBIENT_INTERVAL_SECONDS) {
+            "Interval prezentace musí být mezi 3 a 60 sekundami."
+        }
+        val address = findLocalIpv4()
+            ?: throw IllegalStateException("Telefon není připojený k použitelné místní IPv4 síti.")
+        val server = ensureServer(address)
+        val expiresAt = System.currentTimeMillis() + TOKEN_LIFETIME_MS
+        val photos = media.map { item ->
+            val mediaToken = MediaTokenGenerator.create()
+            mediaByToken[mediaToken] = PublishedMedia(item, expiresAt)
+            AmbientPhoto(mediaToken, item.displayName)
+        }
+        val slideshowToken = MediaTokenGenerator.create()
+        val safeStyle = style.takeIf { it in AMBIENT_STYLES } ?: "minimal"
+        ambientSlideshows[slideshowToken] = PublishedAmbientSlideshow(
+            photos = photos,
+            intervalSeconds = intervalSeconds,
+            repeat = repeat,
+            shuffle = shuffle,
+            style = safeStyle,
+            expiresAtMillis = expiresAt
+        )
+        pruneExpiredTokens()
+        return "http://${address.hostAddress}:${server.localPort}/ambient/$slideshowToken"
     }
 
     fun browserPlayerUrl(mediaUrl: String): String {
@@ -190,6 +244,16 @@ class LocalMediaServer(private val context: Context) : Closeable {
             }
             val route = match.groupValues[1]
             val token = match.groupValues[2]
+            if (route == "ambient") {
+                val slideshow = ambientSlideshows[token]
+                if (slideshow == null || slideshow.expiresAtMillis < System.currentTimeMillis()) {
+                    ambientSlideshows.remove(token)
+                    writeSimpleResponse(client, 404, "Slideshow Link Expired")
+                } else {
+                    writeAmbientSlideshow(client, method, slideshow)
+                }
+                return
+            }
             val published = mediaByToken[token]
             if (published == null || published.expiresAtMillis < System.currentTimeMillis()) {
                 mediaByToken.remove(token)
@@ -500,6 +564,174 @@ class LocalMediaServer(private val context: Context) : Closeable {
         output.flush()
     }
 
+    private fun writeAmbientSlideshow(
+        socket: Socket,
+        method: String,
+        slideshow: PublishedAmbientSlideshow
+    ) {
+        val itemsJson = JSONArray().apply {
+            slideshow.photos.forEach { photo ->
+                put(JSONObject()
+                    .put("url", "/media/${photo.token}")
+                    .put("title", photo.title))
+            }
+        }.toString()
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026")
+        val repeatValue = if (slideshow.repeat) "true" else "false"
+        val shuffleValue = if (slideshow.shuffle) "true" else "false"
+        val html = """
+            <!doctype html>
+            <html lang="cs">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <meta name="color-scheme" content="dark">
+              <title>PureCast – Ambient Mode</title>
+              <style>
+                *{box-sizing:border-box}
+                html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05070d;color:#fff;font-family:system-ui,-apple-system,sans-serif}
+                body{display:flex;flex-direction:column;justify-content:space-between}
+                header{position:absolute;z-index:2;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:18px 24px;color:#c5cde0;background:linear-gradient(180deg,rgba(0,0,0,.68),transparent);font-size:13px;letter-spacing:.08em}
+                main{position:absolute;inset:0;display:grid;place-items:center;padding:4vh 4vw}
+                #photo{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .7s ease}
+                #photo.shown{opacity:1}
+                .cinematic #photo{object-fit:cover}
+                .gallery main{padding:7vh 8vw}
+                .elegant main{padding:6vh 7vw}
+                #overlay{position:absolute;z-index:2;left:0;right:0;bottom:0;padding:64px 32px 28px;background:linear-gradient(transparent,rgba(0,0,0,.72));opacity:0;transition:opacity .25s}
+                .elegant #overlay,.gallery #overlay,.cinematic #overlay{opacity:1}
+                #title{font-size:clamp(15px,2.2vw,28px);font-weight:600;overflow-wrap:anywhere}
+                #clock{margin-top:5px;color:#d4d9e5;font-size:clamp(12px,1.3vw,17px)}
+                #counter{font-variant-numeric:tabular-nums}
+                footer{position:absolute;z-index:3;bottom:14px;left:0;right:0;display:flex;justify-content:center;gap:12px;opacity:0;transition:opacity .2s}
+                body:focus-within footer,body:hover footer{opacity:1}
+                button{border:1px solid rgba(255,255,255,.25);border-radius:999px;background:rgba(13,20,34,.9);color:#fff;padding:11px 18px;font:inherit;cursor:pointer}
+                button:disabled{opacity:.4}
+                #notice{position:absolute;z-index:4;top:50%;left:50%;transform:translate(-50%,-50%);padding:14px 18px;border-radius:12px;background:rgba(13,20,34,.9);display:none;text-align:center}
+                #notice.visible{display:block}
+              </style>
+            </head>
+            <body class="${slideshow.style}">
+              <header><strong>PURECAST · AMBIENT</strong><span id="counter"></span></header>
+              <main>
+                <img id="photo" alt="Fotografie v prezentaci">
+                <section id="overlay"><div id="title"></div><div id="clock"></div></section>
+                <div id="notice">Prezentace pozastavena</div>
+              </main>
+              <footer>
+                <button id="previous" type="button">Předchozí</button>
+                <button id="toggle" type="button">Pozastavit</button>
+                <button id="next" type="button">Další</button>
+                <button id="stop" type="button">Ukončit</button>
+              </footer>
+              <script>
+                (() => {
+                  const originalItems = $itemsJson;
+                  let items = originalItems.slice();
+                  const intervalMs = ${slideshow.intervalSeconds * 1000};
+                  const repeat = $repeatValue;
+                  const shuffle = $shuffleValue;
+                  const photo = document.getElementById('photo');
+                  const title = document.getElementById('title');
+                  const counter = document.getElementById('counter');
+                  const clock = document.getElementById('clock');
+                  const notice = document.getElementById('notice');
+                  const toggle = document.getElementById('toggle');
+                  let index = 0;
+                  let paused = false;
+                  let stopped = false;
+                  let timer = null;
+                  const updateClock = () => {
+                    const now = new Date();
+                    clock.textContent = now.toLocaleDateString('cs-CZ') + ' · ' +
+                      now.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+                  };
+                  const render = () => {
+                    const item = items[index];
+                    photo.classList.remove('shown');
+                    photo.onload = () => photo.classList.add('shown');
+                    photo.onerror = () => {
+                      notice.textContent = 'Tuto fotografii se nepodařilo načíst. Přeskoč ji tlačítkem Další.';
+                      notice.classList.add('visible');
+                    };
+                    photo.src = item.url;
+                    photo.alt = item.title;
+                    title.textContent = item.title;
+                    counter.textContent = (index + 1) + ' / ' + items.length;
+                    notice.classList.remove('visible');
+                    updateClock();
+                  };
+                  const schedule = () => {
+                    if (timer !== null) window.clearTimeout(timer);
+                    timer = null;
+                    if (!paused && !stopped && items.length > 1) timer = window.setTimeout(advance, intervalMs);
+                  };
+                  const advance = () => {
+                    if (index + 1 < items.length) {
+                      index += 1;
+                    } else if (repeat) {
+                      if (shuffle) items = originalItems.slice().sort(() => Math.random() - .5);
+                      index = 0;
+                    } else {
+                      paused = true;
+                      toggle.textContent = 'Dokončeno';
+                      toggle.disabled = true;
+                      notice.textContent = 'Prezentace dokončena.';
+                      notice.classList.add('visible');
+                      return;
+                    }
+                    render();
+                    schedule();
+                  };
+                  const previous = () => {
+                    if (stopped) return;
+                    if (index > 0) index -= 1;
+                    else if (repeat) index = items.length - 1;
+                    render();
+                    schedule();
+                  };
+                  document.getElementById('previous').addEventListener('click', previous);
+                  document.getElementById('next').addEventListener('click', advance);
+                  toggle.addEventListener('click', () => {
+                    if (stopped) return;
+                    paused = !paused;
+                    toggle.textContent = paused ? 'Pokračovat' : 'Pozastavit';
+                    notice.textContent = paused ? 'Prezentace pozastavena.' : '';
+                    notice.classList.toggle('visible', paused);
+                    schedule();
+                  });
+                  document.getElementById('stop').addEventListener('click', () => {
+                    stopped = true;
+                    paused = true;
+                    if (timer !== null) window.clearTimeout(timer);
+                    notice.textContent = 'Prezentace ukončena. Můžeš zavřít tuto stránku.';
+                    notice.classList.add('visible');
+                    toggle.disabled = true;
+                  });
+                  window.setInterval(updateClock, 30_000);
+                  if (shuffle) items.sort(() => Math.random() - .5);
+                  render();
+                  schedule();
+                })();
+              </script>
+            </body>
+            </html>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val output = BufferedOutputStream(socket.getOutputStream())
+        output.write(
+            ("HTTP/1.1 200 OK\r\n" +
+                "Content-Type: text/html; charset=utf-8\r\n" +
+                "Content-Length: ${html.size}\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
+                "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+        )
+        if (method != "HEAD") output.write(html)
+        output.flush()
+    }
+
     private fun writeBrowserCommands(socket: Socket, token: String) {
         val paired = tvPairingRegistry.isPaired(token)
         val commands = if (paired) tvPairingRegistry.drain(token) else emptyList()
@@ -618,6 +850,10 @@ class LocalMediaServer(private val context: Context) : Closeable {
             mediaByToken.remove(token)
             tvPairingRegistry.remove(token)
         }
+        ambientSlideshows.entries
+            .filter { it.value.expiresAtMillis < now }
+            .map { it.key }
+            .forEach(ambientSlideshows::remove)
     }
 
     private fun findLocalIpv4(): Inet4Address? {
@@ -668,6 +904,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
         acceptThread = null
         boundAddress = null
         mediaByToken.clear()
+        ambientSlideshows.clear()
         tvPairingRegistry.clear()
         clientSockets.forEach { client ->
             try {
@@ -689,7 +926,11 @@ class LocalMediaServer(private val context: Context) : Closeable {
         private const val TOKEN_LIFETIME_MS = 6 * 60 * 60 * 1_000L
         private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_-]{12}$")
         private const val QR_IMAGE_SIZE = 320
-        private val MEDIA_PATH = Regex("^/(media|tv|control|pair-qr)/([A-Za-z0-9_-]{12})$")
+        private const val MAX_AMBIENT_ITEMS = 150
+        private const val MIN_AMBIENT_INTERVAL_SECONDS = 3
+        private const val MAX_AMBIENT_INTERVAL_SECONDS = 60
+        private val AMBIENT_STYLES = setOf("minimal", "elegant", "gallery", "cinematic")
+        private val MEDIA_PATH = Regex("^/(media|tv|control|pair-qr|ambient)/([A-Za-z0-9_-]{12})$")
     }
 }
 

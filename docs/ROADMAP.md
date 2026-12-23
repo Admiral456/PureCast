@@ -1,5 +1,14 @@
 # PureCast roadmap
 
+## 0.27.0 — Ambient Mode and Smart Photo Collages
+- Add timed photo rotation for DLNA renderers, including pause/resume, repeat and shuffle.
+- Add a dedicated TV-browser Ambient page with slideshow controls, progress, clock and selectable visual styles.
+- Generate temporary photo collage images with 2, 3, 4 and 6-photo layouts, plus featured and automatic layouts.
+- Keep the original photos unchanged; only the derived collage is rendered as a separate temporary JPEG.
+- Add deterministic layout-planner unit tests and preserve TV codec/renderer compatibility caveats.
+- Include expanded video MIME recognition and the 0.26.0 appearance/settings work in the cumulative release.
+
+
 ## 0.26.0 — user-controlled appearance and settings
 - Add a Settings screen with saved System, Light and Dark appearance modes.
 - Keep gallery permission status and the Android app-permission shortcut available from Settings.
