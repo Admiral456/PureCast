@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -48,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -63,6 +66,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +76,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +102,9 @@ import com.admiral456.purecast.media.MediaLibrarySort
 import com.admiral456.purecast.media.MediaThumbnailLoader
 import com.admiral456.purecast.media.MediaThumbnailPolicy
 import com.admiral456.purecast.media.MediaStoreGallery
+import com.admiral456.purecast.media.AmbientDisplayStyle
+import com.admiral456.purecast.media.PhotoCollageLayout
+import com.admiral456.purecast.media.PhotoCollageRenderer
 import com.admiral456.purecast.permissions.GalleryAccessPolicy
 import com.admiral456.purecast.group.GroupQueueClient
 import com.admiral456.purecast.group.GroupQueueCredentials
@@ -111,7 +119,12 @@ import com.admiral456.purecast.server.TvPairingResult
 import com.admiral456.purecast.server.TvRemoteAction
 import com.admiral456.purecast.server.TvPairingDeepLink
 import com.admiral456.purecast.server.TvPairingLaunch
+import com.admiral456.purecast.settings.AppearanceMode
+import com.admiral456.purecast.settings.PureCastPreferences
+import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -122,7 +135,7 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_SELECTED_MEDIA = 150
 
-private enum class PureCastTab { GALLERY, TELEVISION, PLAYBACK, SHARED }
+private enum class PureCastTab { GALLERY, TELEVISION, PLAYBACK, SHARED, SETTINGS }
 private const val MAX_GALLERY_SCAN_ITEMS = 250
 
 private val PureCastLight = lightColorScheme(
@@ -149,14 +162,25 @@ private val PureCastDark = darkColorScheme(
 
 class MainActivity : ComponentActivity() {
     private var pairingLaunch by mutableStateOf<TvPairingLaunch?>(null)
+    private var appearanceMode by mutableStateOf(AppearanceMode.SYSTEM)
+    private val preferences by lazy { PureCastPreferences(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appearanceMode = preferences.appearanceMode()
         pairingLaunch = TvPairingDeepLink.parse(intent?.dataString)
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) PureCastDark else PureCastLight) {
+            val useDarkColors = appearanceMode.usesDarkColors(isSystemInDarkTheme())
+            MaterialTheme(colorScheme = if (useDarkColors) PureCastDark else PureCastLight) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    PureCastScreen(pairingLaunch)
+                    PureCastScreen(
+                        initialPairing = pairingLaunch,
+                        appearanceMode = appearanceMode,
+                        onAppearanceModeChange = { mode ->
+                            appearanceMode = mode
+                            preferences.setAppearanceMode(mode)
+                        }
+                    )
                 }
             }
         }
@@ -182,10 +206,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPairingLaunch? = null) {
+private fun PureCastScreen(
+    initialPairing: com.admiral456.purecast.server.TvPairingLaunch? = null,
+    appearanceMode: AppearanceMode,
+    onAppearanceModeChange: (AppearanceMode) -> Unit
+) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
+    val appVersion = remember(appContext) {
+        runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Neznámá"
+    }
     var selectedTab by remember { mutableStateOf(if (initialPairing == null) PureCastTab.GALLERY else PureCastTab.PLAYBACK) }
     val discovery = remember { DlnaDiscovery(appContext) }
     val controller = remember { DlnaController(appContext) }
@@ -239,6 +272,22 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
     var transportInfo by remember { mutableStateOf<DlnaTransportInfo?>(null) }
     var positionInfo by remember { mutableStateOf<DlnaPositionInfo?>(null) }
     var seekPreviewSeconds by remember { mutableStateOf(0f) }
+    var showAmbientDialog by remember { mutableStateOf(false) }
+    var showCollageDialog by remember { mutableStateOf(false) }
+    var ambientIntervalSeconds by remember { mutableStateOf(5f) }
+    var ambientRepeat by remember { mutableStateOf(true) }
+    var ambientShuffle by remember { mutableStateOf(false) }
+    var ambientStyle by remember { mutableStateOf(AmbientDisplayStyle.MINIMAL) }
+    var ambientActive by remember { mutableStateOf(false) }
+    var ambientPaused by remember { mutableStateOf(false) }
+    var ambientJob by remember { mutableStateOf<Job?>(null) }
+    var collageLayout by remember { mutableStateOf(PhotoCollageLayout.AUTO) }
+    var generatedCollageFile by remember { mutableStateOf<File?>(null) }
+    val currentAmbientJob by rememberUpdatedState(ambientJob)
+
+    DisposableEffect(Unit) {
+        onDispose { currentAmbientJob?.cancel() }
+    }
 
     val activeDevice = devices.firstOrNull { it.id == selectedDeviceId }
     DisposableEffect(groupServer) {
@@ -434,7 +483,7 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
         importMediaUris(uris, appendToLibrary = true)
     }
 
-    fun playOn(device: DlnaDevice, file: MediaFile) {
+    suspend fun playOnNow(device: DlnaDevice, file: MediaFile): Boolean {
         val existingQueueIndex = playbackQueue.indexOfFirst { it.uri == file.uri }
         if (existingQueueIndex < 0) {
             playbackQueue.add(file)
@@ -442,50 +491,62 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
         } else {
             queueCurrentIndex = existingQueueIndex
         }
-        scope.launch {
-            busyLabel = file.displayName
-            isError = false
-            var compatibilityNote = "Kompatibilitu formátu se nepodařilo ověřit."
-            status = "Připravuji přímý přenos: ${file.displayName}"
-            try {
-                val sinkProfiles = runCatching { controller.getSinkProtocolInfo(device) }.getOrNull()
-                compatibilityNote = when (DlnaCompatibility.evaluate(file.mimeType, sinkProfiles)) {
-                    MediaCompatibility.SUPPORTED_MIME_TYPE ->
-                        "Televize deklaruje podporu MIME typu ${file.mimeType}; kodek, FPS a HDR tím nejsou ověřené."
-                    MediaCompatibility.MIME_TYPE_NOT_ADVERTISED ->
-                        "Televize tento MIME typ neuvádí mezi podporovanými. Zkouším Direct Play bez převodu."
-                    MediaCompatibility.UNKNOWN ->
-                        "Televize neposkytla seznam formátů; kompatibilita zůstává neověřená."
-                }
-                PureCastPlaybackService.start(appContext)
-                val streamUrl = withContext(Dispatchers.IO) {
-                    PureCastRuntime.getMediaServer(appContext).publish(file)
-                }
-                playingDevice = device
-                playingFile = file
-                playingTitle = file.displayName
-                playingSharedEntryId = null
-                browserUrl = PureCastRuntime.getMediaServer(appContext).browserPlayerUrl(streamUrl)
-                browserPairingInput = ""
-                browserPairingError = null
-                browserPaired = false
-                transportInfo = null
-                positionInfo = null
-                seekPreviewSeconds = 0f
-                controller.play(device, streamUrl, file)
-                status = "Příkaz k přehrání byl odeslán do ${device.friendlyName}. " + compatibilityNote
-            } catch (error: Exception) {
-                playingDevice = null
-                playingFile = null
-                playingTitle = null
-                playingSharedEntryId = null
-                isError = true
-                status = (error.message ?: "Přehrávání se nepodařilo.") +
-                    " " + compatibilityNote + " Můžeš zkusit přehrávač v prohlížeči televize níže."
-            } finally {
-                busyLabel = null
+        busyLabel = file.displayName
+        isError = false
+        var compatibilityNote = "Kompatibilitu formátu se nepodařilo ověřit."
+        status = "Připravuji přímý přenos: ${file.displayName}"
+        return try {
+            val sinkProfiles = try {
+                controller.getSinkProtocolInfo(device)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
+            compatibilityNote = when (DlnaCompatibility.evaluate(file.mimeType, sinkProfiles)) {
+                MediaCompatibility.SUPPORTED_MIME_TYPE ->
+                    "Televize deklaruje podporu MIME typu ${file.mimeType}; kodek, FPS a HDR tím nejsou ověřené."
+                MediaCompatibility.MIME_TYPE_NOT_ADVERTISED ->
+                    "Televize tento MIME typ neuvádí mezi podporovanými. Zkouším Direct Play bez převodu."
+                MediaCompatibility.UNKNOWN ->
+                    "Televize neposkytla seznam formátů; kompatibilita zůstává neověřená."
+            }
+            PureCastPlaybackService.start(appContext)
+            val streamUrl = withContext(Dispatchers.IO) {
+                PureCastRuntime.getMediaServer(appContext).publish(file)
+            }
+            playingDevice = device
+            playingFile = file
+            playingTitle = file.displayName
+            playingSharedEntryId = null
+            browserUrl = PureCastRuntime.getMediaServer(appContext).browserPlayerUrl(streamUrl)
+            browserPairingInput = ""
+            browserPairingError = null
+            browserPaired = false
+            transportInfo = null
+            positionInfo = null
+            seekPreviewSeconds = 0f
+            controller.play(device, streamUrl, file)
+            status = "Příkaz k přehrání byl odeslán do ${device.friendlyName}. " + compatibilityNote
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            playingDevice = null
+            playingFile = null
+            playingTitle = null
+            playingSharedEntryId = null
+            isError = true
+            status = (error.message ?: "Přehrávání se nepodařilo.") +
+                " " + compatibilityNote + " Můžeš zkusit přehrávač v prohlížeči televize níže."
+            false
+        } finally {
+            busyLabel = null
         }
+    }
+
+    fun playOn(device: DlnaDevice, file: MediaFile) {
+        scope.launch { playOnNow(device, file) }
     }
 
     fun addToQueue(file: MediaFile) {
@@ -548,6 +609,188 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
             return
         }
         playQueueItem(previousIndex)
+    }
+
+    fun stopAmbientMode() {
+        val device = playingDevice
+        ambientJob?.cancel()
+        ambientJob = null
+        ambientActive = false
+        ambientPaused = false
+        if (device != null) {
+            scope.launch {
+                runCatching { controller.stop(device) }
+                PureCastPlaybackService.stop(appContext)
+                playingDevice = null
+                playingFile = null
+                playingTitle = null
+                browserUrl = null
+                transportInfo = null
+                positionInfo = null
+                status = "Ambient prezentace byla ukončena."
+            }
+        } else {
+            PureCastPlaybackService.stop(appContext)
+            status = "Automatická prezentace byla ukončena."
+        }
+    }
+
+    fun startAmbientOnDlna() {
+        val photos = selectedFiles.filter { it.isImage }.take(MAX_SELECTED_MEDIA)
+        val device = activeDevice
+        if (photos.isEmpty()) {
+            isError = true
+            status = "Pro Ambient režim vyber alespoň jednu fotografii."
+            return
+        }
+        if (device == null || busyLabel != null) {
+            isError = true
+            status = "Nejdříve vyber dostupný DLNA televizor."
+            return
+        }
+
+        ambientJob?.cancel()
+        ambientPaused = false
+        ambientActive = true
+        selectedTab = PureCastTab.PLAYBACK
+        val intervalMillis = (ambientIntervalSeconds * 1_000f).toLong().coerceIn(3_000L, 60_000L)
+        val repeat = ambientRepeat
+        val shuffle = ambientShuffle
+        ambientJob = scope.launch {
+            try {
+                var order = if (shuffle) photos.indices.shuffled() else photos.indices.toList()
+                var position = 0
+                while (true) {
+                    while (ambientPaused) delay(200L)
+                    val photo = photos[order[position]]
+                    if (!playOnNow(device, photo)) break
+
+                    var remaining = intervalMillis
+                    while (remaining > 0L) {
+                        val step = minOf(remaining, 250L)
+                        delay(step)
+                        if (!ambientPaused) remaining -= step
+                    }
+                    if (position == order.lastIndex) {
+                        if (!repeat) break
+                        order = if (shuffle) photos.indices.shuffled() else photos.indices.toList()
+                        position = 0
+                    } else {
+                        position += 1
+                    }
+                }
+            } catch (_: CancellationException) {
+                // User stopped the presentation or replaced it with another media action.
+            } finally {
+                ambientActive = false
+                ambientPaused = false
+                ambientJob = null
+                if (!isError) status = "Ambient prezentace skončila."
+            }
+        }
+        status = "Ambient Mode spuštěn. Fotografie se automaticky střídají."
+        isError = false
+    }
+
+    fun prepareAmbientBrowser() {
+        val photos = selectedFiles.filter { it.isImage }.take(MAX_SELECTED_MEDIA)
+        if (photos.isEmpty() || busyLabel != null) {
+            isError = true
+            status = "Pro Ambient režim vyber alespoň jednu fotografii."
+            return
+        }
+        ambientJob?.cancel()
+        ambientJob = null
+        ambientActive = false
+        ambientPaused = false
+        scope.launch {
+            busyLabel = "Ambient Mode"
+            isError = false
+            status = "Připravuji digitální fotorámeček pro televizní prohlížeč…"
+            try {
+                PureCastPlaybackService.start(appContext)
+                val url = withContext(Dispatchers.IO) {
+                    PureCastRuntime.getMediaServer(appContext).publishAmbientSlideshow(
+                        media = photos,
+                        intervalSeconds = ambientIntervalSeconds.roundToInt().coerceIn(3, 60),
+                        repeat = ambientRepeat,
+                        shuffle = ambientShuffle,
+                        style = ambientStyle.serverKey
+                    )
+                }
+                browserUrl = url
+                browserPairingInput = ""
+                browserPairingError = null
+                browserPaired = false
+                playingDevice = null
+                playingFile = null
+                playingTitle = "Ambient Mode – digitální fotorámeček"
+                playingSharedEntryId = null
+                transportInfo = null
+                positionInfo = null
+                selectedTab = PureCastTab.PLAYBACK
+                status = "Digitální fotorámeček je připraven. Otevři zobrazený odkaz v prohlížeči televize."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                isError = true
+                status = error.message ?: "Ambient prezentaci pro televizní prohlížeč se nepodařilo připravit."
+            } finally {
+                busyLabel = null
+            }
+        }
+    }
+
+    fun createPhotoCollage() {
+        val photos = selectedFiles.filter { it.isImage }.take(collageLayout.maxPhotos)
+        if (photos.size < 2) {
+            isError = true
+            status = "Pro vytvoření koláže vyber alespoň dvě fotografie."
+            return
+        }
+        if (busyLabel != null) return
+        scope.launch {
+            busyLabel = "Vytvářím foto koláž…"
+            isError = false
+            status = "Vykresluji koláž z ${photos.size} fotografií…"
+            var newCollage: MediaFile? = null
+            try {
+                val collage = PhotoCollageRenderer.create(appContext, photos, collageLayout)
+                newCollage = collage
+                generatedCollageFile?.delete()
+                generatedCollageFile = collage.uri.path?.let(::File)
+
+                val device = activeDevice
+                if (device != null) {
+                    playOnNow(device, collage)
+                } else {
+                    PureCastPlaybackService.start(appContext)
+                    val server = PureCastRuntime.getMediaServer(appContext)
+                    val streamUrl = withContext(Dispatchers.IO) { server.publish(collage) }
+                    browserUrl = server.browserPlayerUrl(streamUrl)
+                    browserPairingInput = ""
+                    browserPairingError = null
+                    browserPaired = false
+                    playingDevice = null
+                    playingFile = collage
+                    playingTitle = collage.displayName
+                    playingSharedEntryId = null
+                    transportInfo = null
+                    positionInfo = null
+                    selectedTab = PureCastTab.PLAYBACK
+                    status = "Koláž je připravena. Otevři odkaz v prohlížeči televize."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                newCollage?.uri?.path?.let(::File)?.delete()
+                generatedCollageFile = null
+                isError = true
+                status = error.message ?: "Foto koláž se nepodařilo vytvořit."
+            } finally {
+                busyLabel = null
+            }
+        }
     }
 
     fun prepareBrowser(file: MediaFile) {
@@ -910,6 +1153,100 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
                     Text("Teď ne")
                 }
             }
+        )
+    }
+
+    if (showAmbientDialog) {
+        val availablePhotoCount = selectedFiles.count { it.isImage }
+        AlertDialog(
+            onDismissRequest = { showAmbientDialog = false },
+            title = { Text("Ambient Mode") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Digitální fotorámeček pro televizor")
+                    Text("Dostupné fotografie: $availablePhotoCount")
+                    Text("Doba zobrazení: ${ambientIntervalSeconds.roundToInt()} sekund", style = MaterialTheme.typography.labelLarge)
+                    Slider(value = ambientIntervalSeconds, onValueChange = { ambientIntervalSeconds = it }, valueRange = 3f..60f, steps = 18)
+                    if (activeDevice == null) {
+                        Text("Vzhled prezentace", style = MaterialTheme.typography.labelLarge)
+                        AmbientDisplayStyle.values().forEach { style ->
+                            FilterChip(selected = ambientStyle == style, onClick = { ambientStyle = style }, label = { Text(style.title) })
+                        }
+                    } else {
+                        Text(
+                            "Při přímém DLNA přenosu určuje vzhled fotografie televizor. Grafické styly jsou dostupné v režimu TV prohlížeče.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = ambientRepeat, onClick = { ambientRepeat = !ambientRepeat }, label = { Text("Opakovat") })
+                        FilterChip(selected = ambientShuffle, onClick = { ambientShuffle = !ambientShuffle }, label = { Text("Náhodně") })
+                    }
+                    Text(
+                        if (activeDevice != null) "Fotografie se budou postupně odesílat přímo do vybraného DLNA televizoru."
+                        else "Připravíme samostatnou stránku pro otevření v internetovém prohlížeči televizoru.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showAmbientDialog = false
+                        if (activeDevice != null) startAmbientOnDlna() else prepareAmbientBrowser()
+                    },
+                    enabled = availablePhotoCount > 0 && busyLabel == null
+                ) { Text(if (activeDevice != null) "Spustit prezentaci" else "Připravit fotorámeček") }
+            },
+            dismissButton = { TextButton(onClick = { showAmbientDialog = false }) { Text("Zrušit") } }
+        )
+    }
+
+    if (showCollageDialog) {
+        val availablePhotoCount = selectedFiles.count { it.isImage }
+        AlertDialog(
+            onDismissRequest = { showCollageDialog = false },
+            title = { Text("Foto koláž") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Vyber rozložení pro dvě až šest fotografií.")
+                    Text("Ve výběru je $availablePhotoCount fotografií.")
+                    Column(modifier = Modifier.selectableGroup()) {
+                        PhotoCollageLayout.values()
+                            .filter { availablePhotoCount >= it.minPhotos }
+                            .forEach { layout ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .selectable(
+                                            selected = collageLayout == layout,
+                                            onClick = { collageLayout = layout },
+                                            role = Role.RadioButton
+                                        ).padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected = collageLayout == layout, onClick = null)
+                                    Column(modifier = Modifier.padding(start = 4.dp)) {
+                                        Text(layout.title, style = MaterialTheme.typography.bodyMedium)
+                                        Text("Použije až ${layout.maxPhotos} fotografií", style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                    }
+                    Text(
+                        "Výsledná koláž bude samostatný dočasný obrázek. Původní fotografie zůstanou beze změny.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCollageDialog = false; createPhotoCollage() },
+                    enabled = availablePhotoCount >= 2 && busyLabel == null) { Text("Vytvořit koláž") }
+            },
+            dismissButton = { TextButton(onClick = { showCollageDialog = false }) { Text("Zrušit") } }
         )
     }
 
@@ -1373,6 +1710,45 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
             }
         }
 
+        if (selectedTab == PureCastTab.GALLERY) item {
+            SectionTitle("Zážitky na televizoru", "Proměň fotografie v automatickou prezentaci nebo společnou koláž.")
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Ambient Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Automaticky střídej fotografie na televizoru jako v digitálním fotorámečku.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text("Fotografie: ${selectedFiles.count { it.isImage }}", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { showAmbientDialog = true },
+                            enabled = selectedFiles.any { it.isImage } && busyLabel == null,
+                            modifier = Modifier.weight(1f)) { Text("Fotorámeček") }
+                        OutlinedButton(onClick = { showCollageDialog = true },
+                            enabled = selectedFiles.count { it.isImage } >= 2 && busyLabel == null,
+                            modifier = Modifier.weight(1f)) { Text("Foto koláž") }
+                    }
+                    if (ambientActive) {
+                        StatusMessage(
+                            if (ambientPaused) "Ambient prezentace je pozastavená." else "Ambient prezentace běží · ${ambientIntervalSeconds.roundToInt()} s na fotografii",
+                            error = false
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { ambientPaused = !ambientPaused }, modifier = Modifier.weight(1f)) {
+                                Text(if (ambientPaused) "Pokračovat" else "Pozastavit")
+                            }
+                            Button(onClick = { stopAmbientMode() }, modifier = Modifier.weight(1f)) { Text("Ukončit") }
+                        }
+                    }
+                }
+            }
+        }
+
         if (selectedTab == PureCastTab.PLAYBACK && playbackQueue.isNotEmpty()) {
             item {
                 SectionTitle("Fronta přehrávání", "Připrav si pořadí médií a přepínej mezi nimi bez nového výběru.")
@@ -1652,6 +2028,20 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(playingTitle.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(playingDevice?.friendlyName ?: "Režim prohlížeče televize", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (ambientActive) {
+                            StatusMessage(
+                                if (ambientPaused) "Ambient prezentace je pozastavená." else "Ambient prezentace automaticky střídá fotografie.",
+                                error = false
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick = { ambientPaused = !ambientPaused }, modifier = Modifier.weight(1f)) {
+                                    Text(if (ambientPaused) "Pokračovat" else "Pozastavit")
+                                }
+                                Button(onClick = { stopAmbientMode() }, modifier = Modifier.weight(1f)) {
+                                    Text("Ukončit prezentaci")
+                                }
+                            }
+                        }
                         if (playingDevice != null) {
                         if (playingSharedEntryId != null) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1792,7 +2182,11 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Připojení televizoru", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "Otevři odkaz v prohlížeči televize. U videa můžeš naskenovat QR kód fotoaparátem telefonu nebo ručně zadat jednorázový kód.",
+                                    if (playingTitle?.startsWith("Ambient Mode") == true) {
+                                        "Otevři odkaz přímo v internetovém prohlížeči televizoru. Na obrazovce se spustí automatická prezentace fotografií."
+                                    } else {
+                                        "Otevři odkaz v prohlížeči televize. U videa můžeš naskenovat QR kód fotoaparátem telefonu nebo ručně zadat jednorázový kód."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1874,6 +2268,93 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
                 }
             }
         }
+
+        if (selectedTab == PureCastTab.SETTINGS) item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SectionTitle("Nastavení", "Uprav vzhled a zkontroluj informace o aplikaci.")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Vzhled", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Zvol, jestli má PureCast sledovat nastavení telefonu, nebo používat pevné světlé či tmavé barvy.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(modifier = Modifier.selectableGroup()) {
+                            AppearanceMode.entries.forEach { mode ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = appearanceMode == mode,
+                                            onClick = { onAppearanceModeChange(mode) },
+                                            role = Role.RadioButton
+                                        )
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected = appearanceMode == mode, onClick = null)
+                                    Text(mode.title, style = MaterialTheme.typography.bodyLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Přístup ke galerii", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            galleryAccess.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Povolení můžeš kdykoli změnit v nastavení Androidu. Systémový výběr fotek a správce souborů zůstávají dostupné i bez přístupu k celé galerii.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { openGalleryAppSettings() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Otevřít oprávnění aplikace") }
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("O aplikaci", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("PureCast · verze $appVersion", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Média se přenášejí přímo přes místní Wi-Fi. PureCast je automaticky nekomprimuje ani nepřevádí.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
     }
     NavigationBar {
         NavigationBarItem(
@@ -1899,6 +2380,12 @@ private fun PureCastScreen(initialPairing: com.admiral456.purecast.server.TvPair
             onClick = { selectedTab = PureCastTab.SHARED },
             icon = { Text("⇄") },
             label = { Text("Sdílení", maxLines = 1) }
+        )
+        NavigationBarItem(
+            selected = selectedTab == PureCastTab.SETTINGS,
+            onClick = { selectedTab = PureCastTab.SETTINGS },
+            icon = { Text("⚙") },
+            label = { Text("Nastavení", maxLines = 1) }
         )
     }
     }
@@ -1994,3 +2481,4 @@ private fun formatSize(bytes: Long?): String {
     }
     return String.format(Locale.getDefault(), "%.1f %s", value, units[unit])
 }
+

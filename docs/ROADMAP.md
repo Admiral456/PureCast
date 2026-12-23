@@ -1,5 +1,23 @@
 # PureCast roadmap
 
+## 0.27.0 — Ambient Mode and Smart Photo Collages
+- Add timed photo rotation for DLNA renderers, including pause/resume, repeat and shuffle.
+- Add a dedicated TV-browser Ambient page with slideshow controls, progress, clock and selectable visual styles.
+- Generate temporary photo collage images with 2, 3, 4 and 6-photo layouts, plus featured and automatic layouts.
+- Keep the original photos unchanged; only the derived collage is rendered as a separate temporary JPEG.
+- Add deterministic layout-planner unit tests and preserve TV codec/renderer compatibility caveats.
+- Include expanded video MIME recognition and the 0.26.0 appearance/settings work in the cumulative release.
+
+
+## 0.26.0 — user-controlled appearance and settings
+- Add a Settings screen with saved System, Light and Dark appearance modes.
+- Keep gallery permission status and the Android app-permission shortcut available from Settings.
+- Show the installed app version and explain local direct-play behavior.
+- Cover appearance selection and fallback behavior with unit tests.
+- Return `416 Range Not Satisfiable` for byte-range requests against known empty media.
+- Test range response decisions for valid, malformed and unknown-length resources.
+- Test byte-for-byte stream copies and handling of providers with no-op skips, zero-byte reads or early EOF.
+
 ## 0.24.0 — Safe cached gallery thumbnails
 - Skip native video-frame decoding for gallery previews; on Android versions without provider video thumbnails, show a placeholder instead of invoking OEM codecs.
 - Cache only display thumbnails in an 8 MiB LRU cache; original media and TV streaming remain untouched.
@@ -13,6 +31,8 @@
 - [x] Sender phone brand/model identification for diagnostics.
 - [x] TV brand/platform classification from UPnP descriptions.
 - [x] Czech light/dark UI.
+- [x] Saved System, Light and Dark appearance choices in a dedicated Settings screen.
+- [x] Show current gallery permission state and link to Android app-permission settings.
 - [x] Photo Picker selection and URI permission retention where supported.
 - [x] Version-aware gallery runtime permissions for Android 12 and older, Android 13, and Android 14+.
 - [x] Query image and video MediaStore collections independently, merge by date and isolate provider failures.
@@ -117,3 +137,4 @@
 6. Unsupported formats fail visibly rather than silently lowering quality.
 7. Streaming continues while the app is backgrounded with its foreground service active.
 8. Device-specific support claims are backed by tests on the actual TV model and firmware.
+

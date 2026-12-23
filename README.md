@@ -14,9 +14,9 @@ PureCast is an Android application for sending original photos and videos from p
 
 PureCast does not transcode, recompress, resize, or change the selected media. It serves the selected source URI and asks a compatible DLNA renderer or TV browser to play it. If the TV cannot decode the container, video codec, audio codec, frame rate, or HDR format, playback may fail. PureCast must report that limitation rather than silently lowering quality.
 
-## Current implementation — 0.24.0
+## Current implementation — 0.27.0
 
-- Kotlin + Jetpack Compose, Czech UI, light/dark themes, custom adaptive PureCast launcher icon.
+- Kotlin + Jetpack Compose, Czech UI, system/light/dark appearance preference saved across app restarts, custom adaptive PureCast launcher icon.
 - Sender device detection for Samsung, Xiaomi, Redmi and generic Android.
 - TV brand/platform detection from UPnP manufacturer, model and friendly-name information.
 - SSDP discovery for UPnP/DLNA MediaRenderer devices across common UPnP search targets, preferring the active Wi-Fi route when multiple networks or VPNs are present.
@@ -40,7 +40,11 @@ PureCast does not transcode, recompress, resize, or change the selected media. I
 - Modern image thumbnails and image dimensions use Android ImageDecoder on API 28+ with bounded decode sizes, falling back to BitmapFactory if the platform's modern decoder fails; older Android versions use BitmapFactory for formats available on that system.
 - Image and video thumbnail previews are loaded lazily. Display-only previews use an 8 MiB LRU cache that is released under Android memory pressure; on Android versions without reliable provider video thumbnails, PureCast shows a placeholder instead of invoking a native video decoder. Original media used for TV playback remains untouched.
 - Separate photo/video gallery filters with live counts and an adaptive grid of media cards; the hero header appears only on the Gallery screen.
-- Dedicated bottom navigation for Gallery, TV, Playback and Shared Queue, with separate app sections and photo/video filters.
+- Dedicated Settings screen for the saved appearance preference, current gallery permission status, Android app-permission settings shortcut and installed app version.
+- Ambient Mode digital photo frame with a timed slideshow, optional repeat and shuffle, selectable display styles and direct DLNA or TV-browser presentation.
+- Smart Photo Collages with two-to-six-photo layouts; the collage is rendered as a separate temporary JPEG and original photos remain unchanged.
+- Common video containers are identified by extension when Android providers return a generic or incorrect MIME type; original media bytes remain unchanged.
+- Dedicated bottom navigation for Gallery, TV, Playback, Shared Queue and Settings, with separate app sections and photo/video filters.
 - Gallery search by filename and photo/video filters.
 - Media library sorting by newest available modification date, filename and file size, with unknown metadata kept at the end.
 - Album filters based on Android MediaStore bucket names when the content provider exposes them; document-picker items without album metadata remain available under all albums.
@@ -108,4 +112,5 @@ PureCast does not bundle a video transcoder, codec framework, sample photos, sam
 
 CI verifies compilation, unit tests and APK packaging. It does **not** prove that a physical Samsung or LG television accepts playback. Samsung publishes model-group-specific decoder specifications, so exact model and firmware testing is required. Android's image decoder support does not guarantee support on the TV.
 
-See [docs/APK-SIZE-AUDIT.md](docs/APK-SIZE-AUDIT.md) for the measured package-size analysis, [docs/DEVICE-COMPATIBILITY.md](docs/DEVICE-COMPATIBILITY.md), [docs/MULTI-PHONE.md](docs/MULTI-PHONE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+See [docs/APK-SIZE-AUDIT.md](docs/APK-SIZE-AUDIT.md) for the measured package-size analysis, [docs/DEVICE-COMPATIBILITY.md](docs/DEVICE-COMPATIBILITY.md), [docs/MULTI-PHONE.md](docs/MULTI-PHONE.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/PRODUCT_AUDIT.md](docs/PRODUCT_AUDIT.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+
