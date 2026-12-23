@@ -110,6 +110,7 @@ object PhotoCollageRenderer {
             val decoded = runCatching {
                 val source = ImageDecoder.createSource(context.contentResolver, uri)
                 ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)
                     decoder.setTargetSampleSize(
                         sampleSize(info.size.width, info.size.height, targetWidth, targetHeight)
                     )
