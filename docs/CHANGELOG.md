@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.0
+- Expanded Ambient Mode to photos, videos or a mixed playlist.
+- Photos advance on the selected timer; videos play until completion before the next item starts.
+- Added video pause/resume support to DLNA Ambient presentations.
+- Added unit tests for media selection modes and TV-reported video completion.
+
+
 ## 0.27.0
 - Added Ambient Mode for timed photo rotation through DLNA.
 - Added a TV-browser slideshow page with previous/next/pause/stop controls, progress, clock, repeat and shuffle behavior.

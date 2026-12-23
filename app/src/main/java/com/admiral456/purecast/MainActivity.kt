@@ -103,6 +103,9 @@ import com.admiral456.purecast.media.MediaThumbnailLoader
 import com.admiral456.purecast.media.MediaThumbnailPolicy
 import com.admiral456.purecast.media.MediaStoreGallery
 import com.admiral456.purecast.media.AmbientDisplayStyle
+import com.admiral456.purecast.media.AmbientMediaMode
+import com.admiral456.purecast.media.AmbientMediaModePolicy
+import com.admiral456.purecast.media.AmbientVideoCompletionPolicy
 import com.admiral456.purecast.media.PhotoCollageLayout
 import com.admiral456.purecast.media.PhotoCollageRenderer
 import com.admiral456.purecast.permissions.GalleryAccessPolicy
@@ -134,6 +137,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_SELECTED_MEDIA = 150
+private const val MAX_AMBIENT_STATUS_FAILURES = 4
+private const val MAX_AMBIENT_VIDEO_START_POLLS = 12
 
 private enum class PureCastTab { GALLERY, TELEVISION, PLAYBACK, SHARED, SETTINGS }
 private const val MAX_GALLERY_SCAN_ITEMS = 250
@@ -278,6 +283,7 @@ private fun PureCastScreen(
     var ambientRepeat by remember { mutableStateOf(true) }
     var ambientShuffle by remember { mutableStateOf(false) }
     var ambientStyle by remember { mutableStateOf(AmbientDisplayStyle.MINIMAL) }
+    var ambientMediaMode by remember { mutableStateOf(AmbientMediaMode.PHOTOS) }
     var ambientActive by remember { mutableStateOf(false) }
     var ambientPaused by remember { mutableStateOf(false) }
     var ambientJob by remember { mutableStateOf<Job?>(null) }
@@ -546,6 +552,12 @@ private fun PureCastScreen(
     }
 
     fun playOn(device: DlnaDevice, file: MediaFile) {
+        if (ambientActive) {
+            ambientJob?.cancel()
+            ambientJob = null
+            ambientActive = false
+            ambientPaused = false
+        }
         scope.launch { playOnNow(device, file) }
     }
 
@@ -635,12 +647,98 @@ private fun PureCastScreen(
         }
     }
 
+    fun toggleAmbientPause() {
+        val pauseNow = !ambientPaused
+        ambientPaused = pauseNow
+        val device = playingDevice
+        if (device != null && playingFile?.isVideo == true) {
+            scope.launch {
+                try {
+                    if (pauseNow) controller.pause(device) else controller.resume(device)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    isError = true
+                    status = error.message ?: "Stav videa se nepodařilo změnit."
+                }
+            }
+        }
+        status = if (pauseNow) "Ambient prezentace pozastavena." else "Ambient prezentace pokračuje."
+    }
+
+    suspend fun waitForAmbientVideo(device: DlnaDevice, media: MediaFile): Boolean {
+        var playbackWasObserved = false
+        var consecutiveFailures = 0
+        var pollCount = 0
+        status = "Přehrávám video v prezentaci: ${media.displayName}"
+        while (true) {
+            while (ambientPaused) delay(200L)
+            delay(1_500L)
+            pollCount += 1
+
+            val position = try {
+                controller.getPositionInfo(device)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            val transport = if (pollCount % 2 == 1) {
+                try {
+                    controller.getTransportInfo(device)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+
+            val state = transport?.state?.trim()?.uppercase()
+            if (state == "PLAYING" || state == "PAUSED_PLAYBACK") {
+                playbackWasObserved = true
+            }
+            if (AmbientVideoCompletionPolicy.isComplete(
+                    positionSeconds = position?.positionSeconds,
+                    durationSeconds = position?.durationSeconds,
+                    transportState = state,
+                    playbackWasObserved = playbackWasObserved
+                )
+            ) {
+                return true
+            }
+
+            if (position == null && transport == null) {
+                consecutiveFailures += 1
+            } else {
+                consecutiveFailures = 0
+            }
+            if (consecutiveFailures >= MAX_AMBIENT_STATUS_FAILURES) {
+                isError = true
+                status = "Televizor neposkytuje stav ani délku videa. Automatické pokračování by mohlo video uříznout, proto prezentaci pozastavuji."
+                return false
+            }
+            if (pollCount >= MAX_AMBIENT_VIDEO_START_POLLS &&
+                !playbackWasObserved &&
+                state != "TRANSITIONING" &&
+                position?.positionSeconds == null
+            ) {
+                isError = true
+                status = "Televizor nepotvrdil spuštění videa ani neposkytl jeho pozici. Zkontroluj podporu formátu; další položku automaticky nepřeskočím."
+                return false
+            }
+        }
+    }
+
     fun startAmbientOnDlna() {
-        val photos = selectedFiles.filter { it.isImage }.take(MAX_SELECTED_MEDIA)
+        val media = selectedFiles.filter {
+            AmbientMediaModePolicy.includes(it.isImage, it.isVideo, ambientMediaMode)
+        }.take(MAX_SELECTED_MEDIA)
         val device = activeDevice
-        if (photos.isEmpty()) {
+        if (media.isEmpty()) {
             isError = true
-            status = "Pro Ambient režim vyber alespoň jednu fotografii."
+            status = "Ve zvoleném režimu nejsou žádné fotografie ani videa."
             return
         }
         if (device == null || busyLabel != null) {
@@ -658,22 +756,30 @@ private fun PureCastScreen(
         val shuffle = ambientShuffle
         ambientJob = scope.launch {
             try {
-                var order = if (shuffle) photos.indices.shuffled() else photos.indices.toList()
+                var order = if (shuffle) media.indices.shuffled() else media.indices.toList()
                 var position = 0
                 while (true) {
                     while (ambientPaused) delay(200L)
-                    val photo = photos[order[position]]
-                    if (!playOnNow(device, photo)) break
+                    val item = media[order[position]]
+                    if (!playOnNow(device, item)) break
 
-                    var remaining = intervalMillis
-                    while (remaining > 0L) {
-                        val step = minOf(remaining, 250L)
-                        delay(step)
-                        if (!ambientPaused) remaining -= step
+                    val completed = if (item.isVideo) {
+                        waitForAmbientVideo(device, item)
+                    } else {
+                        var remaining = intervalMillis
+                        while (remaining > 0L) {
+                            while (ambientPaused) delay(200L)
+                            val step = minOf(remaining, 250L)
+                            delay(step)
+                            if (!ambientPaused) remaining -= step
+                        }
+                        true
                     }
+                    if (!completed) break
+
                     if (position == order.lastIndex) {
                         if (!repeat) break
-                        order = if (shuffle) photos.indices.shuffled() else photos.indices.toList()
+                        order = if (shuffle) media.indices.shuffled() else media.indices.toList()
                         position = 0
                     } else {
                         position += 1
@@ -685,18 +791,20 @@ private fun PureCastScreen(
                 ambientActive = false
                 ambientPaused = false
                 ambientJob = null
-                if (!isError) status = "Ambient prezentace skončila."
+                if (!isError) status = "Automatická prezentace skončila."
             }
         }
-        status = "Ambient Mode spuštěn. Fotografie se automaticky střídají."
+        status = "Ambient Mode spuštěn. Fotografie se střídají podle intervalu; videa se přepnou po dokončení."
         isError = false
     }
 
     fun prepareAmbientBrowser() {
-        val photos = selectedFiles.filter { it.isImage }.take(MAX_SELECTED_MEDIA)
-        if (photos.isEmpty() || busyLabel != null) {
+        val media = selectedFiles.filter {
+            AmbientMediaModePolicy.includes(it.isImage, it.isVideo, ambientMediaMode)
+        }.take(MAX_SELECTED_MEDIA)
+        if (media.isEmpty() || busyLabel != null) {
             isError = true
-            status = "Pro Ambient režim vyber alespoň jednu fotografii."
+            status = "Ve zvoleném režimu nejsou žádné fotografie ani videa."
             return
         }
         ambientJob?.cancel()
@@ -706,12 +814,12 @@ private fun PureCastScreen(
         scope.launch {
             busyLabel = "Ambient Mode"
             isError = false
-            status = "Připravuji digitální fotorámeček pro televizní prohlížeč…"
+            status = "Připravuji automatickou prezentaci pro televizní prohlížeč…"
             try {
                 PureCastPlaybackService.start(appContext)
                 val url = withContext(Dispatchers.IO) {
                     PureCastRuntime.getMediaServer(appContext).publishAmbientSlideshow(
-                        media = photos,
+                        media = media,
                         intervalSeconds = ambientIntervalSeconds.roundToInt().coerceIn(3, 60),
                         repeat = ambientRepeat,
                         shuffle = ambientShuffle,
@@ -724,12 +832,12 @@ private fun PureCastScreen(
                 browserPaired = false
                 playingDevice = null
                 playingFile = null
-                playingTitle = "Ambient Mode – digitální fotorámeček"
+                playingTitle = "Ambient Mode – automatická prezentace"
                 playingSharedEntryId = null
                 transportInfo = null
                 positionInfo = null
                 selectedTab = PureCastTab.PLAYBACK
-                status = "Digitální fotorámeček je připraven. Otevři zobrazený odkaz v prohlížeči televize."
+                status = "Automatická prezentace je připravena. Otevři zobrazený odkaz v prohlížeči televize."
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -794,6 +902,10 @@ private fun PureCastScreen(
     }
 
     fun prepareBrowser(file: MediaFile) {
+        ambientJob?.cancel()
+        ambientJob = null
+        ambientActive = false
+        ambientPaused = false
         val existingQueueIndex = playbackQueue.indexOfFirst { it.uri == file.uri }
         if (existingQueueIndex < 0) {
             playbackQueue.add(file)
@@ -1158,15 +1270,38 @@ private fun PureCastScreen(
 
     if (showAmbientDialog) {
         val availablePhotoCount = selectedFiles.count { it.isImage }
+        val availableVideoCount = selectedFiles.count { it.isVideo }
+        val ambientMediaCount = selectedFiles.count {
+            AmbientMediaModePolicy.includes(it.isImage, it.isVideo, ambientMediaMode)
+        }
         AlertDialog(
             onDismissRequest = { showAmbientDialog = false },
             title = { Text("Ambient Mode") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Digitální fotorámeček pro televizor")
-                    Text("Dostupné fotografie: $availablePhotoCount")
-                    Text("Doba zobrazení: ${ambientIntervalSeconds.roundToInt()} sekund", style = MaterialTheme.typography.labelLarge)
-                    Slider(value = ambientIntervalSeconds, onValueChange = { ambientIntervalSeconds = it }, valueRange = 3f..60f, steps = 18)
+                    Text("Automatická prezentace fotografií a videí na televizoru.")
+                    Text("V knihovně: $availablePhotoCount fotografií · $availableVideoCount videí")
+                    Text("Co zařadit do prezentace", style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(AmbientMediaMode.values().toList()) { mode ->
+                            FilterChip(
+                                selected = ambientMediaMode == mode,
+                                onClick = { ambientMediaMode = mode },
+                                label = { Text(mode.title) }
+                            )
+                        }
+                    }
+                    Text("Vybráno do prezentace: $ambientMediaCount", style = MaterialTheme.typography.labelMedium)
+                    if (ambientMediaMode != AmbientMediaMode.VIDEOS) {
+                        Text("Doba zobrazení fotografie: ${ambientIntervalSeconds.roundToInt()} sekund", style = MaterialTheme.typography.labelLarge)
+                        Slider(value = ambientIntervalSeconds, onValueChange = { ambientIntervalSeconds = it }, valueRange = 3f..60f, steps = 18)
+                    } else {
+                        Text(
+                            "Video se přehraje celé a další položka začne až po jeho dokončení.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (activeDevice == null) {
                         Text("Vzhled prezentace", style = MaterialTheme.typography.labelLarge)
                         AmbientDisplayStyle.values().forEach { style ->
@@ -1184,8 +1319,11 @@ private fun PureCastScreen(
                         FilterChip(selected = ambientShuffle, onClick = { ambientShuffle = !ambientShuffle }, label = { Text("Náhodně") })
                     }
                     Text(
-                        if (activeDevice != null) "Fotografie se budou postupně odesílat přímo do vybraného DLNA televizoru."
-                        else "Připravíme samostatnou stránku pro otevření v internetovém prohlížeči televizoru.",
+                        if (activeDevice != null) {
+                            "Fotografie se střídají podle intervalu. Video se přepne až po dokončení; televizor musí poskytovat stav nebo délku přehrávání."
+                        } else {
+                            "TV prohlížeč zobrazí fotografie a video přehraje celé. Podpora konkrétního video kodeku závisí na televizoru."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1197,8 +1335,8 @@ private fun PureCastScreen(
                         showAmbientDialog = false
                         if (activeDevice != null) startAmbientOnDlna() else prepareAmbientBrowser()
                     },
-                    enabled = availablePhotoCount > 0 && busyLabel == null
-                ) { Text(if (activeDevice != null) "Spustit prezentaci" else "Připravit fotorámeček") }
+                    enabled = ambientMediaCount > 0 && busyLabel == null
+                ) { Text(if (activeDevice != null) "Spustit prezentaci" else "Připravit prezentaci") }
             },
             dismissButton = { TextButton(onClick = { showAmbientDialog = false }) { Text("Zrušit") } }
         )
@@ -1711,7 +1849,7 @@ private fun PureCastScreen(
         }
 
         if (selectedTab == PureCastTab.GALLERY) item {
-            SectionTitle("Zážitky na televizoru", "Proměň fotografie v automatickou prezentaci nebo společnou koláž.")
+            SectionTitle("Zážitky na televizoru", "Proměň fotografie a videa v automatickou prezentaci nebo vytvoř foto koláž.")
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -1720,26 +1858,29 @@ private fun PureCastScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Ambient Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Automaticky střídej fotografie na televizoru jako v digitálním fotorámečku.",
+                        "Automaticky střídej fotografie a přehrávej videa až do jejich konce. Můžeš použít jen jeden typ médií nebo jejich kombinaci.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text("Fotografie: ${selectedFiles.count { it.isImage }}", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "Fotografie: ${selectedFiles.count { it.isImage }} · Videa: ${selectedFiles.count { it.isVideo }}",
+                        style = MaterialTheme.typography.labelMedium
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(onClick = { showAmbientDialog = true },
-                            enabled = selectedFiles.any { it.isImage } && busyLabel == null,
-                            modifier = Modifier.weight(1f)) { Text("Fotorámeček") }
+                            enabled = selectedFiles.any { it.isPlayableMedia } && busyLabel == null && !ambientActive,
+                            modifier = Modifier.weight(1f)) { Text("Prezentace") }
                         OutlinedButton(onClick = { showCollageDialog = true },
-                            enabled = selectedFiles.count { it.isImage } >= 2 && busyLabel == null,
+                            enabled = selectedFiles.count { it.isImage } >= 2 && busyLabel == null && !ambientActive,
                             modifier = Modifier.weight(1f)) { Text("Foto koláž") }
                     }
                     if (ambientActive) {
                         StatusMessage(
-                            if (ambientPaused) "Ambient prezentace je pozastavená." else "Ambient prezentace běží · ${ambientIntervalSeconds.roundToInt()} s na fotografii",
+                            if (ambientPaused) "Ambient prezentace je pozastavená." else "Fotky: ${ambientIntervalSeconds.roundToInt()} s · videa: celé přehrání",
                             error = false
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { ambientPaused = !ambientPaused }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { toggleAmbientPause() }, modifier = Modifier.weight(1f)) {
                                 Text(if (ambientPaused) "Pokračovat" else "Pozastavit")
                             }
                             Button(onClick = { stopAmbientMode() }, modifier = Modifier.weight(1f)) { Text("Ukončit") }
@@ -2034,7 +2175,7 @@ private fun PureCastScreen(
                                 error = false
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(onClick = { ambientPaused = !ambientPaused }, modifier = Modifier.weight(1f)) {
+                                OutlinedButton(onClick = { toggleAmbientPause() }, modifier = Modifier.weight(1f)) {
                                     Text(if (ambientPaused) "Pokračovat" else "Pozastavit")
                                 }
                                 Button(onClick = { stopAmbientMode() }, modifier = Modifier.weight(1f)) {
@@ -2047,7 +2188,7 @@ private fun PureCastScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = { playPreviousSharedEntry() },
-                                    enabled = busyLabel == null && sharedSnapshot?.let {
+                                    enabled = busyLabel == null && !ambientActive && sharedSnapshot?.let {
                                         GroupQueueLogic.previousEntry(it.entries, playingSharedEntryId) != null
                                     } == true,
                                     modifier = Modifier.weight(1f),
@@ -2055,7 +2196,7 @@ private fun PureCastScreen(
                                 ) { Text("Předchozí ve sdílené frontě") }
                                 OutlinedButton(
                                     onClick = { playNextSharedEntry() },
-                                    enabled = busyLabel == null && sharedSnapshot?.let {
+                                    enabled = busyLabel == null && !ambientActive && sharedSnapshot?.let {
                                         GroupQueueLogic.nextEntry(it.entries, playingSharedEntryId) != null
                                     } == true,
                                     modifier = Modifier.weight(1f),
@@ -2066,13 +2207,13 @@ private fun PureCastScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { playPreviousQueueItem() },
-                                enabled = busyLabel == null && queueCurrentIndex > 0,
+                                enabled = busyLabel == null && !ambientActive && queueCurrentIndex > 0,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Předchozí") }
                             OutlinedButton(
                                 onClick = { playNextQueueItem() },
-                                enabled = busyLabel == null && queueCurrentIndex < playbackQueue.lastIndex,
+                                enabled = busyLabel == null && !ambientActive && queueCurrentIndex < playbackQueue.lastIndex,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Další") }
@@ -2081,13 +2222,13 @@ private fun PureCastScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { runPlaybackAction("Přehrávání pozastaveno.") { controller.pause(it) } },
-                                enabled = busyLabel == null,
+                                enabled = busyLabel == null && !ambientActive,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Pozastavit") }
                             OutlinedButton(
                                 onClick = { runPlaybackAction("Pokračuji v přehrávání.") { controller.resume(it) } },
-                                enabled = busyLabel == null,
+                                enabled = busyLabel == null && !ambientActive,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Pokračovat") }
@@ -2105,7 +2246,7 @@ private fun PureCastScreen(
                                         positionInfo = null
                                     }
                                 },
-                                enabled = busyLabel == null,
+                                enabled = busyLabel == null && !ambientActive,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) { Text("Zastavit") }
@@ -2119,7 +2260,7 @@ private fun PureCastScreen(
                                     status = "Stav televize byl aktualizován."
                                 }
                             },
-                            enabled = busyLabel == null,
+                            enabled = busyLabel == null && !ambientActive,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Obnovit stav přehrávání") }
                         transportInfo?.let {
@@ -2141,7 +2282,7 @@ private fun PureCastScreen(
                                     value = seekPreviewSeconds.coerceIn(0f, maxPosition),
                                     onValueChange = { seekPreviewSeconds = it },
                                     valueRange = 0f..maxPosition,
-                                    enabled = busyLabel == null,
+                                    enabled = busyLabel == null && !ambientActive,
                                     onValueChangeFinished = {
                                         val target = seekPreviewSeconds.toLong().coerceIn(0L, duration)
                                         runPlaybackAction("Posouvám video na " + formatPlaybackTime(target)) {
@@ -2183,7 +2324,7 @@ private fun PureCastScreen(
                                 Text("Připojení televizoru", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     if (playingTitle?.startsWith("Ambient Mode") == true) {
-                                        "Otevři odkaz přímo v internetovém prohlížeči televizoru. Na obrazovce se spustí automatická prezentace fotografií."
+                                        "Otevři odkaz přímo v internetovém prohlížeči televizoru. Fotografie se budou střídat a videa se přehrají do konce."
                                     } else {
                                         "Otevři odkaz v prohlížeči televize. U videa můžeš naskenovat QR kód fotoaparátem telefonu nebo ručně zadat jednorázový kód."
                                     },

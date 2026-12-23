@@ -34,13 +34,15 @@ private data class PublishedMedia(
     val expiresAtMillis: Long
 )
 
-private data class AmbientPhoto(
+private data class AmbientMediaItem(
     val token: String,
-    val title: String
+    val title: String,
+    val mimeType: String,
+    val isVideo: Boolean
 )
 
 private data class PublishedAmbientSlideshow(
-    val photos: List<AmbientPhoto>,
+    val media: List<AmbientMediaItem>,
     val intervalSeconds: Int,
     val repeat: Boolean,
     val shuffle: Boolean,
@@ -88,11 +90,13 @@ class LocalMediaServer(private val context: Context) : Closeable {
         shuffle: Boolean,
         style: String
     ): String {
-        require(media.isNotEmpty()) { "Pro prezentaci vyber alespoň jednu fotografii." }
+        require(media.isNotEmpty()) { "Pro prezentaci vyber alespoň jednu fotografii nebo video." }
         require(media.size <= MAX_AMBIENT_ITEMS) {
-            "Prezentace může obsahovat nejvýše $MAX_AMBIENT_ITEMS fotografií."
+            "Prezentace může obsahovat nejvýše $MAX_AMBIENT_ITEMS položek."
         }
-        require(media.all { it.isImage }) { "Ambient prezentace přijímá pouze fotografie." }
+        require(media.all { it.isPlayableMedia }) {
+            "Ambient prezentace přijímá pouze rozpoznané fotografie a videa."
+        }
         require(intervalSeconds in MIN_AMBIENT_INTERVAL_SECONDS..MAX_AMBIENT_INTERVAL_SECONDS) {
             "Interval prezentace musí být mezi 3 a 60 sekundami."
         }
@@ -100,15 +104,20 @@ class LocalMediaServer(private val context: Context) : Closeable {
             ?: throw IllegalStateException("Telefon není připojený k použitelné místní IPv4 síti.")
         val server = ensureServer(address)
         val expiresAt = System.currentTimeMillis() + TOKEN_LIFETIME_MS
-        val photos = media.map { item ->
+        val items = media.map { item ->
             val mediaToken = MediaTokenGenerator.create()
             mediaByToken[mediaToken] = PublishedMedia(item, expiresAt)
-            AmbientPhoto(mediaToken, item.displayName)
+            AmbientMediaItem(
+                token = mediaToken,
+                title = item.displayName,
+                mimeType = item.mimeType,
+                isVideo = item.isVideo
+            )
         }
         val slideshowToken = MediaTokenGenerator.create()
         val safeStyle = style.takeIf { it in AMBIENT_STYLES } ?: "minimal"
         ambientSlideshows[slideshowToken] = PublishedAmbientSlideshow(
-            photos = photos,
+            media = items,
             intervalSeconds = intervalSeconds,
             repeat = repeat,
             shuffle = shuffle,
@@ -571,10 +580,12 @@ class LocalMediaServer(private val context: Context) : Closeable {
         slideshow: PublishedAmbientSlideshow
     ) {
         val itemsJson = JSONArray().apply {
-            slideshow.photos.forEach { photo ->
+            slideshow.media.forEach { item ->
                 put(JSONObject()
-                    .put("url", "/media/${photo.token}")
-                    .put("title", photo.title))
+                    .put("url", "/media/${item.token}")
+                    .put("title", item.title)
+                    .put("mimeType", item.mimeType)
+                    .put("isVideo", item.isVideo))
             }
         }.toString()
             .replace("<", "\\u003c")
@@ -596,9 +607,11 @@ class LocalMediaServer(private val context: Context) : Closeable {
                 body{display:flex;flex-direction:column;justify-content:space-between}
                 header{position:absolute;z-index:2;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:18px 24px;color:#c5cde0;background:linear-gradient(180deg,rgba(0,0,0,.68),transparent);font-size:13px;letter-spacing:.08em}
                 main{position:absolute;inset:0;display:grid;place-items:center;padding:4vh 4vw}
-                #photo{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .7s ease}
-                #photo.shown{opacity:1}
-                .cinematic #photo{object-fit:cover}
+                #photo,#video{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .7s ease}
+                #photo.shown,#video.shown{opacity:1}
+                #photo{display:block}
+                #video{display:none;background:#000}
+                .cinematic #photo,.cinematic #video{object-fit:cover}
                 .gallery main{padding:7vh 8vw}
                 .elegant main{padding:6vh 7vw}
                 #overlay{position:absolute;z-index:2;left:0;right:0;bottom:0;padding:64px 32px 28px;background:linear-gradient(transparent,rgba(0,0,0,.72));opacity:0;transition:opacity .25s}
@@ -610,7 +623,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
                 body:focus-within footer,body:hover footer{opacity:1}
                 button{border:1px solid rgba(255,255,255,.25);border-radius:999px;background:rgba(13,20,34,.9);color:#fff;padding:11px 18px;font:inherit;cursor:pointer}
                 button:disabled{opacity:.4}
-                #notice{position:absolute;z-index:4;top:50%;left:50%;transform:translate(-50%,-50%);padding:14px 18px;border-radius:12px;background:rgba(13,20,34,.9);display:none;text-align:center}
+                #notice{position:absolute;z-index:4;top:50%;left:50%;transform:translate(-50%,-50%);padding:14px 18px;border-radius:12px;background:rgba(13,20,34,.9);display:none;text-align:center;max-width:min(82vw,720px)}
                 #notice.visible{display:block}
               </style>
             </head>
@@ -618,6 +631,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
               <header><strong>PURECAST · AMBIENT</strong><span id="counter"></span></header>
               <main>
                 <img id="photo" alt="Fotografie v prezentaci">
+                <video id="video" controls playsinline preload="auto"></video>
                 <section id="overlay"><div id="title"></div><div id="clock"></div></section>
                 <div id="notice">Prezentace pozastavena</div>
               </main>
@@ -635,6 +649,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
                   const repeat = $repeatValue;
                   const shuffle = $shuffleValue;
                   const photo = document.getElementById('photo');
+                  const video = document.getElementById('video');
                   const title = document.getElementById('title');
                   const counter = document.getElementById('counter');
                   const clock = document.getElementById('clock');
@@ -644,61 +659,159 @@ class LocalMediaServer(private val context: Context) : Closeable {
                   let paused = false;
                   let stopped = false;
                   let timer = null;
+                  let lastItemToken = null;
+
                   const updateClock = () => {
                     const now = new Date();
                     clock.textContent = now.toLocaleDateString('cs-CZ') + ' · ' +
                       now.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
                   };
+                  const clearTimer = () => {
+                    if (timer !== null) window.clearTimeout(timer);
+                    timer = null;
+                  };
+                  const releaseVideo = () => {
+                    video.pause();
+                    video.onended = null;
+                    video.onerror = null;
+                    video.onloadeddata = null;
+                    video.onplay = null;
+                    video.removeAttribute('src');
+                    video.load();
+                    video.classList.remove('shown');
+                    video.style.display = 'none';
+                  };
+                  const shuffledItems = (source) => {
+                    const result = source.slice();
+                    for (let i = result.length - 1; i > 0; i--) {
+                      const j = Math.floor(Math.random() * (i + 1));
+                      const temp = result[i];
+                      result[i] = result[j];
+                      result[j] = temp;
+                    }
+                    if (result.length > 1 && lastItemToken !== null &&
+                        result[0].url.endsWith(lastItemToken)) {
+                      const swapIndex = result.findIndex((entry, itemIndex) =>
+                        itemIndex > 0 && !entry.url.endsWith(lastItemToken));
+                      if (swapIndex > 0) {
+                        const temp = result[0];
+                        result[0] = result[swapIndex];
+                        result[swapIndex] = temp;
+                      }
+                    }
+                    return result;
+                  };
                   const render = () => {
+                    clearTimer();
                     const item = items[index];
-                    photo.classList.remove('shown');
-                    photo.onload = () => photo.classList.add('shown');
-                    photo.onerror = () => {
-                      notice.textContent = 'Tuto fotografii se nepodařilo načíst. Přeskoč ji tlačítkem Další.';
-                      notice.classList.add('visible');
-                    };
-                    photo.src = item.url;
-                    photo.alt = item.title;
+                    lastItemToken = item.url.substring(item.url.lastIndexOf('/') + 1);
                     title.textContent = item.title;
                     counter.textContent = (index + 1) + ' / ' + items.length;
                     notice.classList.remove('visible');
                     updateClock();
+
+                    if (item.isVideo) {
+                      photo.classList.remove('shown');
+                      photo.style.display = 'none';
+                      releaseVideo();
+                      video.style.display = 'block';
+                      video.onloadeddata = () => {
+                        video.classList.add('shown');
+                        notice.classList.remove('visible');
+                      };
+                      video.onplay = () => {
+                        notice.classList.remove('visible');
+                        paused = false;
+                        toggle.textContent = 'Pozastavit';
+                      };
+                      video.onerror = () => {
+                        notice.textContent = 'Toto video se v televizoru nepodařilo přehrát. Zkouším další položku…';
+                        notice.classList.add('visible');
+                        clearTimer();
+                        timer = window.setTimeout(advance, 7_000);
+                      };
+                      video.onended = () => advance();
+                      video.src = item.url;
+                      video.load();
+                      const playResult = video.play();
+                      if (playResult && typeof playResult.catch === 'function') {
+                        playResult.catch(() => {
+                          notice.textContent = 'Televizor blokuje automatické spuštění. Spusť video ovládáním přehrávače.';
+                          notice.classList.add('visible');
+                        });
+                      }
+                    } else {
+                      releaseVideo();
+                      photo.style.display = 'block';
+                      photo.classList.remove('shown');
+                      photo.onload = () => photo.classList.add('shown');
+                      photo.onerror = () => {
+                        notice.textContent = 'Tuto fotografii se nepodařilo načíst. Zkus další položku.';
+                        notice.classList.add('visible');
+                      };
+                      photo.src = item.url;
+                      photo.alt = item.title;
+                      schedule();
+                    }
                   };
                   const schedule = () => {
-                    if (timer !== null) window.clearTimeout(timer);
-                    timer = null;
-                    if (!paused && !stopped && items.length > 1) timer = window.setTimeout(advance, intervalMs);
+                    clearTimer();
+                    if (!paused && !stopped && !items[index].isVideo && items.length > 1) {
+                      timer = window.setTimeout(advance, intervalMs);
+                    }
+                  };
+                  const finish = () => {
+                    paused = true;
+                    clearTimer();
+                    releaseVideo();
+                    toggle.textContent = 'Dokončeno';
+                    toggle.disabled = true;
+                    notice.textContent = 'Prezentace dokončena.';
+                    notice.classList.add('visible');
                   };
                   const advance = () => {
+                    if (stopped) return;
+                    clearTimer();
                     if (index + 1 < items.length) {
                       index += 1;
                     } else if (repeat) {
-                      if (shuffle) items = originalItems.slice().sort(() => Math.random() - .5);
+                      if (shuffle) items = shuffledItems(originalItems);
                       index = 0;
                     } else {
-                      paused = true;
-                      toggle.textContent = 'Dokončeno';
-                      toggle.disabled = true;
-                      notice.textContent = 'Prezentace dokončena.';
-                      notice.classList.add('visible');
+                      finish();
                       return;
                     }
+                    paused = false;
+                    toggle.textContent = 'Pozastavit';
                     render();
-                    schedule();
                   };
                   const previous = () => {
                     if (stopped) return;
                     if (index > 0) index -= 1;
                     else if (repeat) index = items.length - 1;
+                    paused = false;
+                    toggle.textContent = 'Pozastavit';
                     render();
-                    schedule();
                   };
                   document.getElementById('previous').addEventListener('click', previous);
                   document.getElementById('next').addEventListener('click', advance);
                   toggle.addEventListener('click', () => {
-                    if (stopped) return;
+                    if (stopped || toggle.disabled) return;
                     paused = !paused;
                     toggle.textContent = paused ? 'Pokračovat' : 'Pozastavit';
+                    if (items[index].isVideo) {
+                      if (paused) {
+                        video.pause();
+                      } else {
+                        const result = video.play();
+                        if (result && typeof result.catch === 'function') {
+                          result.catch(() => {
+                            notice.textContent = 'Stiskni Přehrát v ovládání videa.';
+                            notice.classList.add('visible');
+                          });
+                        }
+                      }
+                    }
                     notice.textContent = paused ? 'Prezentace pozastavena.' : '';
                     notice.classList.toggle('visible', paused);
                     schedule();
@@ -706,15 +819,15 @@ class LocalMediaServer(private val context: Context) : Closeable {
                   document.getElementById('stop').addEventListener('click', () => {
                     stopped = true;
                     paused = true;
-                    if (timer !== null) window.clearTimeout(timer);
+                    clearTimer();
+                    releaseVideo();
                     notice.textContent = 'Prezentace ukončena. Můžeš zavřít tuto stránku.';
                     notice.classList.add('visible');
                     toggle.disabled = true;
                   });
                   window.setInterval(updateClock, 30_000);
-                  if (shuffle) items.sort(() => Math.random() - .5);
+                  if (shuffle) items = shuffledItems(items);
                   render();
-                  schedule();
                 })();
               </script>
             </body>
