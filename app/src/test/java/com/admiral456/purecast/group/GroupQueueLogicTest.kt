@@ -69,7 +69,7 @@ class GroupQueueLogicTest {
         id = id,
         title = id,
         mimeType = "video/mp4",
-        mediaUrl = "http://192.168.1.20:1234/media/abcdefgh1234",
+        mediaUrl = "http://192.168.1.20:1234/media/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq",
         sizeBytes = 100L,
         senderParticipantId = sender,
         senderName = "Telefon",

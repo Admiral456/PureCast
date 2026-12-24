@@ -464,6 +464,6 @@ class LocalMediaServer(private val context: Context) : Closeable {
         private const val MAX_QUEUED_CLIENTS = 16
         private const val CLIENT_KEEP_ALIVE_SECONDS = 30L
         private const val TOKEN_LIFETIME_MS = 6 * 60 * 60 * 1_000L
-        private val MEDIA_PATH = Regex("^/(media|tv)/([A-Za-z0-9_-]{12})$")
+        private val MEDIA_PATH = Regex("^/(media|tv)/([A-Za-z0-9_-]{43})$")
     }
 }

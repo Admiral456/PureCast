@@ -1,5 +1,30 @@
 # PureCast roadmap
 
+## 0.37.0 — Signed in-app updates
+- [x] Restore persistent System/Light/Dark appearance settings and verify they survive APK packaging.
+- [x] Add an in-app GitHub Releases update checker.
+- [x] Download APKs to private app cache and verify SHA-256, package identity, version and signing certificate before installation.
+- [x] Use Android's package installer with explicit user approval and app-specific unknown-source permission handling.
+- [x] Add a permanent-keystore release workflow and update manifest assets.
+- [ ] Create and store the permanent release signing key in GitHub Actions secrets.
+- [ ] Publish the first stable signed release and complete the one-time signature migration on devices using old CI debug builds.
+- [ ] Test upgrade-over-existing-installation on physical Android phones.
+
+## 0.36.0 — Pinned TLS for multi-phone control
+- [x] Serve the shared-queue API over TLS 1.2 or newer using an Android Keystore-generated per-session certificate.
+- [x] Show the server certificate SHA-256 fingerprint in the host invitation.
+- [x] Require participants to enter the out-of-band fingerprint and pin it for every HTTPS request.
+- [x] Reject HTTP shared-queue addresses and mismatched certificates.
+- [x] Keep DLNA and TV-facing media streaming on the compatibility HTTP path; validate HTTPS TV support on hardware before changing that path.
+- [ ] Add end-to-end TLS tests on real Android devices and hotspot networks.
+
+## 0.35.0 — Stronger media URL tokens
+- [x] Increase local media URL token entropy from 72 bits to 256 bits.
+- [x] Validate the new 43-character URL-safe token format in the media server and shared-queue URL validator.
+- [x] Add regression coverage for token length and URL-safe alphabet.
+- [ ] Evaluate browser/TV HTTPS compatibility separately; preserve DLNA HTTP fallback for TVs that cannot validate the app's local certificate.
+
+
 ## 0.34.0 — Larger media library
 - Increase the combined photo and video library and one-time picker limit from 50 to 150.
 - Keep early URI deduplication and bounded thumbnail work so the larger library does not trigger unbounded decoder concurrency.

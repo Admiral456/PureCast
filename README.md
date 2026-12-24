@@ -22,9 +22,9 @@ PureCast is an Android application for sending original photos and videos from p
 
 PureCast does not transcode, recompress, resize, or change the selected media. It serves the selected source URI and asks a compatible DLNA renderer or TV browser to play it. If the TV cannot decode the container, video codec, audio codec, frame rate, or HDR format, playback may fail. PureCast must report that limitation rather than silently lowering quality.
 
-## Current implementation — 0.34.0
+## Current implementation — 0.37.0
 
-- Kotlin + Jetpack Compose, Czech UI, light/dark themes, custom adaptive PureCast launcher icon.
+- Kotlin + Jetpack Compose, Czech UI, persistent System/Light/Dark appearance selection, custom adaptive PureCast launcher icon.
 - Sender device detection for Samsung, Xiaomi, Redmi and generic Android.
 - TV brand/platform detection from UPnP manufacturer, model and friendly-name information.
 - SSDP discovery for UPnP/DLNA MediaRenderer devices across common UPnP search targets, preferring the active Wi-Fi route when multiple networks or VPNs are present.
@@ -32,12 +32,13 @@ PureCast does not transcode, recompress, resize, or change the selected media. I
 - AVTransport play, pause, resume, stop, seek, playback-state and position queries.
 - Automatic DLNA playback-state and timeline refresh every three seconds, with pause/resume/stop controls enabled according to the TV-reported state.
 - ConnectionManager GetProtocolInfo parsing with conservative MIME-type compatibility reporting; DLNA SOAP commands use the active Wi-Fi network when available.
-- Local HTTP streaming of the original selected URI with byte-range support, selected local-interface binding (Wi-Fi, phone hotspot or supported Ethernet), bounded client concurrency (up to 8 active workers plus 16 queued requests, with idle workers released after 30 seconds), validated MIME response headers and active-connection cleanup. Large transfers use reusable 256 KiB per-worker copy buffers, a 64 KiB response buffer and a best-effort 512 KiB TCP send-buffer hint. Copy loops handle short or temporarily zero-length reads and verify exact range lengths without buffering entire media files.
+- Local HTTP streaming of the original selected URI with byte-range support and unpredictable 256-bit URL-safe media bearer tokens, selected local-interface binding (Wi-Fi, phone hotspot or supported Ethernet), bounded client concurrency (up to 8 active workers plus 16 queued requests, with idle workers released after 30 seconds), validated MIME response headers and active-connection cleanup. Large transfers use reusable 256 KiB per-worker copy buffers, a 64 KiB response buffer and a best-effort 512 KiB TCP send-buffer hint. Copy loops handle short or temporarily zero-length reads and verify exact range lengths without buffering entire media files.
 - Local IPv4 binding prefers a phone's active SoftAP/hotspot address over its upstream Wi-Fi client address, then checks supported Ethernet/tethering interfaces; carrier-data, VPN and loopback interfaces are excluded.
 - DLNA SOAP, SSDP device-description and shared-queue client requests select an Android Network by the destination device's matching connected route instead of blindly binding to whichever Wi-Fi network is active.
 - The local media HTTP server now strictly validates request lines and headers, rejects duplicate headers (including ambiguous Range headers), malformed framing, chunked/encoded requests and unexpected bodies; parsing is bounded and tested independently.
 - SSDP discovery can bind to the selected hotspot/local interface when Android does not expose a Wi-Fi Network object, and reports clearly when only mobile data is available.
 - Live media-transfer diagnostics in the playback panel: rolling five-second application send rate (Mb/s and MiB/s), total media bytes handed to the output stream, active/peak transfers, completed/interrupted stream counts and source-video bitrate when Android can read it. The displayed rate is an application-output measurement, not Wi-Fi link speed or proof of TV decoding.
+- Shared-queue phone-to-phone control uses HTTPS with TLS 1.2+ and a per-session Android Keystore certificate. Participants must verify and enter the host's SHA-256 certificate fingerprint; every API request pins that certificate and HTTP queue URLs are rejected.
 - Strict shared-queue HTTP request parsing: validates request lines and header syntax, rejects duplicate headers, chunked or encoded bodies, requires a valid fixed Content-Length and JSON content type for POST, caps request sizes, and handles zero-length bulk reads without hanging.
 - TV browser fallback page with responsive playback UI, video MIME hints and actual image load/error feedback including decoded dimensions. The image element and its MIME feedback are checked in the packaged APK.
 - Foreground media-playback service to keep streaming active when the app is backgrounded or the display turns off.
@@ -57,8 +58,16 @@ PureCast does not transcode, recompress, resize, or change the selected media. I
 - Unit tests for HTTP range handling, resilient exact/unknown-length media stream copying (including zero and short reads), synthetic sustained transfers of 64 MiB and four parallel 16 MiB streams, rolling transfer-rate windows and connection metrics, strict shared-queue HTTP framing and body limits, bounded network response reads, invite-code rate limiting and expiry, UPnP time values, DLNA MIME profiles and sender/receiver brand classification.
 - GitHub Actions CI builds and verifies debug, R8-optimized and unminified release variants internally.
 - CI checks that DLNA commands, local media routes and shared-queue API endpoints survive release packaging.
-- CI publishes exactly one installable artifact: `PureCast-Android`, containing a single standalone `PureCast.apk`.
-- The published APK uses the unminified release configuration as a conservative full-size distribution build. Comparison variants are internal CI checks, not separate user downloads.
+- CI publishes one standalone `PureCast.apk` under the explicitly test-only artifact `PureCast-Test-Android`; it uses an ephemeral debug signature and must not be used as a stable update package.
+- Tag-based releases use a permanent Android signing key stored only in GitHub Actions secrets, run the full test/build checks, and publish `PureCast.apk`, its SHA-256 checksum and `PureCast-update.json` to GitHub Releases.
+- The app checks GitHub Releases on startup and exposes a manual update check in the Connect screen. It downloads updates into private app storage, verifies SHA-256, package id, version and signing certificate, then hands the APK to Android's installer. The user confirms each installation.
+
+## In-app updates and APK signing
+
+- Stable releases must be built with the same permanent signing key. Never publish a stable release using a temporary GitHub runner debug keystore.
+- Configure the four `PURECAST_*` repository secrets as described in [docs/UPDATES.md](docs/UPDATES.md). Tag a version as `v{versionName}` to trigger the signed release workflow.
+- Android requires user confirmation for each sideloaded APK update. The first move from older CI debug-signed APKs to the permanent signing key requires a one-time uninstall/reinstall; later updates preserve app data and install over the existing app.
+- Test branch artifacts use a temporary debug signature and are not for upgrading a stable installation.
 
 ## Shared queue requirements and limitations
 
@@ -66,7 +75,7 @@ PureCast does not transcode, recompress, resize, or change the selected media. I
 - The host app must remain running. A sender phone must remain available while its queued item is being played; force-stop, process termination or a network change can break its media URL.
 - Shared media URLs expire after six hours. Re-add an item if its link expires.
 - The shared session is in memory only. Closing the host app or stopping its process ends the group; reconnecting after a process restart is not supported yet.
-- The LAN control API uses HTTP without TLS. Pair only with people you trust on a private network; do not use the feature on public or untrusted Wi-Fi.
+- Shared-queue phone-to-phone control uses HTTPS with explicit SHA-256 certificate pinning. The host shows the fingerprint; participants must verify it independently and enter it before joining. The direct media server and TV-facing DLNA/browser media URLs remain local HTTP for compatibility with TVs that cannot validate a local certificate. Those media bytes and URLs are therefore not encrypted on the LAN; 256-bit media bearer tokens prevent guessing, not sniffing. Use only a trusted private network. See [docs/SECURITY.md](docs/SECURITY.md).
 - Shared playback is currently controlled by the host through DLNA. TV-browser playback is not remotely controlled by the shared queue.
 - The host can remove a participant at any time; the shared-queue API token is revoked and their queued items are removed. If their item is playing, PureCast attempts to stop it on the TV. Previously issued direct media URLs cannot yet be revoked remotely and may remain valid until their six-hour expiry.
 
@@ -92,11 +101,11 @@ Open this repository in Android Studio and sync the Gradle project, or run:
 gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleUnminified
 ```
 
-CI creates several internal test builds, but copies only the chosen full-size release build into `app/build/outputs/apk/PureCast.apk` and publishes that one standalone APK. It is signed with a temporary debug certificate for sideload testing; this is not a Play Store signing key.
+Branch CI creates test APKs signed with the runner's debug key; they are not stable distribution builds. The tagged release workflow uses the permanent key in GitHub Actions secrets and publishes the signed APK to GitHub Releases. See [docs/UPDATES.md](docs/UPDATES.md) before creating the first signed release.
 
 ## Download
 
-The latest successful build is available from [GitHub Actions artifacts](https://github.com/Admiral456/PureCast/actions). Download only `PureCast-Android`. It contains the standalone `PureCast.apk`; no companion APK, data package or separate receiver installation is required.
+Test builds are available from [GitHub Actions artifacts](https://github.com/Admiral456/PureCast/actions) under `PureCast-Test-Android`. Stable user releases are published on [GitHub Releases](https://github.com/Admiral456/PureCast/releases) and can be installed from the in-app update card. No companion APK, data package or separate TV receiver is required.
 
 ## Why the optimized APK is small
 

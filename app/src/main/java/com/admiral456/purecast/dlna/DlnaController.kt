@@ -143,6 +143,9 @@ class DlnaController(private val context: Context? = null) {
             "<s:Body><u:$action xmlns:u=\"${xmlEscape(serviceType)}\">" +
             "$body</u:$action></s:Body></s:Envelope>"
 
+        if (!DlnaUrlPolicy.isSameDeviceUrl(device.location, controlUrl)) {
+            throw IllegalArgumentException("DLNA příkaz byl odmítnut: cílová adresa nepatří vybranému televizoru.")
+        }
         val targetUrl = URL(controlUrl)
         val destination = try {
             java.net.InetAddress.getByName(targetUrl.host)
@@ -158,6 +161,7 @@ class DlnaController(private val context: Context? = null) {
             connection.connectTimeout = 6_000
             connection.readTimeout = 8_000
             connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
             connection.setRequestProperty("SOAPACTION", "\"$serviceType#$action\"")

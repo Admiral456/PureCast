@@ -14,7 +14,8 @@ data class GroupQueueEntry(
 data class GroupQueueParticipant(
     val id: String,
     val displayName: String,
-    val isHost: Boolean
+    val isHost: Boolean,
+    val mediaHostAddress: String? = null
 )
 
 data class GroupQueueSnapshot(
@@ -31,7 +32,8 @@ data class GroupQueueCredentials(
     val participantId: String,
     val displayName: String,
     val isHost: Boolean,
-    val inviteCode: String? = null
+    val inviteCode: String? = null,
+    val certificateFingerprint: String
 )
 
 data class GroupQueueJoinResult(
