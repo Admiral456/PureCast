@@ -6,7 +6,7 @@ import com.admiral456.purecast.network.readTextLimited
 import org.json.JSONObject
 import java.io.IOException
 import javax.net.ssl.HttpsURLConnection
-import java.net.InetAddress
+import javax.net.ssl.SSLException
 import java.net.URL
 
 object GroupQueueClient {
@@ -147,6 +147,11 @@ object GroupQueueClient {
                 )
             }
             return response
+        } catch (error: SSLException) {
+            throw IOException(
+                "Zabezpečené spojení s hostitelem selhalo. Ověř jeho dostupnost a SHA-256 otisk certifikátu.",
+                error
+            )
         } finally {
             connection.disconnect()
         }
