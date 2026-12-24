@@ -71,12 +71,13 @@ jobs:
         run: |
           python - <<'PY'
           import json
+          import os
           import re
           from pathlib import Path
 
           gradle_file = Path("app/build.gradle.kts").read_text(encoding="utf-8")
-          code = re.search(r"versionCode\\s*=\\s*(\\d+)", gradle_file)
-          name = re.search(r'versionName\\s*=\\s*"([^"]+)"', gradle_file)
+          code = re.search(r"versionCode\s*=\s*(\d+)", gradle_file)
+          name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_file)
           if not code or not name:
               raise SystemExit("Cannot read app versionCode/versionName from Gradle.")
           tag = "${GITHUB_REF_NAME}"
@@ -91,7 +92,7 @@ jobs:
               "checksumAsset": "PureCast.apk.sha256"
           }
           Path("app/build/outputs/apk/PureCast-update.json").write_text(
-              json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n",
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
               encoding="utf-8"
           )
           PY
@@ -100,7 +101,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION_NAME=$(sed -n 's/.*versionName = "\\([^"]*\\)".*/\\1/p' app/build.gradle.kts | head -n 1)
+          VERSION_NAME=$(grep 'versionName =' app/build.gradle.kts | head -n 1 | cut -d '"' -f 2)
           gh release create "$GITHUB_REF_NAME" \
             app/build/outputs/apk/PureCast.apk \
             app/build/outputs/apk/PureCast.apk.sha256 \
