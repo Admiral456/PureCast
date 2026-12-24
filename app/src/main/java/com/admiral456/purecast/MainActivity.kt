@@ -246,6 +246,7 @@ private fun PureCastScreen(
     var sharedSnapshot by remember { mutableStateOf<GroupQueueSnapshot?>(null) }
     var groupAddressInput by remember { mutableStateOf("") }
     var groupCodeInput by remember { mutableStateOf("") }
+    var groupFingerprintInput by remember { mutableStateOf("") }
     var sharedBusy by remember { mutableStateOf(false) }
     var sharedSyncError by remember { mutableStateOf<String?>(null) }
     var mediaImportJob by remember { mutableStateOf<Job?>(null) }
@@ -1097,6 +1098,7 @@ private fun PureCastScreen(
                         groupAddressInput,
                         groupCodeInput,
                         "${senderInfo.brand.displayName} ${senderInfo.model}",
+                        groupFingerprintInput,
                         appContext
                     )
                 }
@@ -2095,7 +2097,7 @@ private fun PureCastScreen(
                 ) {
                     if (sharedCredentials == null) {
                         Text(
-                            "Jeden telefon založí skupinu. Ostatní se připojí pomocí adresy hostitele a osmiznakového kódu.",
+                            "Jeden telefon založí zabezpečenou skupinu přes HTTPS. Pro připojení je nutná adresa, pozvánkový kód a ověření SHA-256 otisku certifikátu hostitele.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2115,6 +2117,14 @@ private fun PureCastScreen(
                             label = { Text("Pozvánkový kód") },
                             placeholder = { Text("8 znaků") }
                         )
+                        OutlinedTextField(
+                            value = groupFingerprintInput,
+                            onValueChange = { groupFingerprintInput = it.filter { ch -> ch.isLetterOrDigit() || ch == ':' }.take(95) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("SHA-256 otisk certifikátu hostitele") },
+                            placeholder = { Text("AA:BB:CC:…") }
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { createSharedGroup() },
@@ -2125,7 +2135,8 @@ private fun PureCastScreen(
                             }
                             OutlinedButton(
                                 onClick = { joinSharedGroup() },
-                                enabled = !sharedBusy && groupAddressInput.isNotBlank() && groupCodeInput.length == 8,
+                                enabled = !sharedBusy && groupAddressInput.isNotBlank() &&
+                                    groupCodeInput.length == 8 && groupFingerprintInput.isNotBlank(),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Připojit se")
@@ -2147,13 +2158,17 @@ private fun PureCastScreen(
                         if (credentials.isHost) {
                             Text("Adresa: ${credentials.baseUrl}", style = MaterialTheme.typography.bodySmall)
                             Text("Pozvánkový kód: ${credentials.inviteCode}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "SHA-256 otisk certifikátu: ${credentials.certificateFingerprint}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             OutlinedButton(
                                 onClick = {
                                     val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     clipboard.setPrimaryClip(
                                         ClipData.newPlainText(
-                                            "PureCast pozvánka",
-                                            "${credentials.baseUrl}\n${credentials.inviteCode}"
+                                            "PureCast zabezpečená pozvánka",
+                                            "${credentials.baseUrl}\n${credentials.inviteCode}\n${credentials.certificateFingerprint}"
                                         )
                                     )
                                     Toast.makeText(appContext, "Pozvánka zkopírována.", Toast.LENGTH_SHORT).show()
