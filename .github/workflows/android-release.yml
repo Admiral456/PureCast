@@ -84,7 +84,7 @@ jobs:
           name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_file)
           if not code or not name:
               raise SystemExit("Cannot read app versionCode/versionName from Gradle.")
-          tag = "${GITHUB_REF_NAME}"
+          tag = os.environ["GITHUB_REF_NAME"]
           expected_tag = "v" + name.group(1)
           if tag != expected_tag:
               raise SystemExit(f"Tag {tag} does not match app version {expected_tag}.")
