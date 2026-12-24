@@ -172,11 +172,19 @@ class DlnaController(private val context: Context? = null) {
             "<s:Body><u:$action xmlns:u=\"${xmlEscape(serviceType)}\">" +
             "$body</u:$action></s:Body></s:Envelope>"
 
+        if (!DlnaUrlPolicy.isSameDeviceUrl(device.location, controlUrl)) {
+            throw IllegalArgumentException("DLNA příkaz byl odmítnut: cílová adresa nepatří vybranému televizoru.")
+        }
         val targetUrl = URL(controlUrl)
-        val wifiNetwork = context?.let(WifiNetworkResolver::activeWifiNetwork)
+        val destination = runCatching { java.net.InetAddress.getByName(targetUrl.host) }.getOrNull()
+        val targetNetwork = destination?.let { address ->
+            context?.let { WifiNetworkResolver.networkForAddress(it, address) }
+        }
+        val wifiNetwork = targetNetwork ?: context?.let(WifiNetworkResolver::activeWifiNetwork)
         val connection = (wifiNetwork?.openConnection(targetUrl)
             ?: targetUrl.openConnection()) as HttpURLConnection
         try {
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = 6_000
             connection.readTimeout = 8_000
             connection.requestMethod = "POST"
