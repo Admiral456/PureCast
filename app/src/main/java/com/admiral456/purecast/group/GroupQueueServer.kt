@@ -12,6 +12,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.security.SecureRandom
+import javax.net.ssl.SSLSocket
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
@@ -27,6 +28,7 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
     private val inviteCode = createInviteCode()
     private val hostId = UUID.randomUUID().toString()
     private val hostToken = createSecret()
+    private val tlsKeyAlias = GroupQueueTls.newKeyAlias()
     private val lock = Any()
     private val participants = linkedMapOf<String, GroupQueueParticipant>()
     private val tokens = ConcurrentHashMap<String, String>()
@@ -46,6 +48,7 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
     )
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var baseUrl: String? = null
+    @Volatile private var certificateFingerprint: String? = null
     @Volatile private var revision = 0L
     @Volatile private var currentEntryId: String? = null
 
@@ -62,11 +65,15 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         if (serverSocket?.isClosed == false) return hostCredentials()
         val ip = WifiNetworkResolver.localLanIpv4(appContext)
             ?: throw IllegalStateException("Telefon není připojený k použitelné místní Wi-Fi, hotspot nebo Ethernet IPv4 síti.")
-        val socket = ServerSocket()
-        socket.reuseAddress = true
-        socket.bind(InetSocketAddress(ip, 0))
+        val tlsServer = GroupQueueTls.createServer(
+            appContext,
+            tlsKeyAlias,
+            InetSocketAddress(ip, 0)
+        )
+        val socket = tlsServer.socket
         serverSocket = socket
-        baseUrl = "http://${ip.hostAddress}:${socket.localPort}"
+        certificateFingerprint = tlsServer.fingerprint
+        baseUrl = "https://${ip.hostAddress}:${socket.localPort}"
         Thread({
             while (!socket.isClosed) {
                 try {
@@ -106,7 +113,9 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         participantId = hostId,
         displayName = participants[hostId]?.displayName ?: "Hostitel",
         isHost = true,
-        inviteCode = inviteCode
+        inviteCode = inviteCode,
+        certificateFingerprint = certificateFingerprint
+            ?: throw IllegalStateException("TLS certifikát sdílené fronty není připravený.")
     )
 
     fun snapshot(): GroupQueueSnapshot = synchronized(lock) {
@@ -124,6 +133,11 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
     private fun handleClient(socket: Socket) {
         socket.use { client ->
             client.soTimeout = 8_000
+            try {
+                (client as? SSLSocket)?.startHandshake()
+            } catch (_: Exception) {
+                return
+            }
             val request = try {
                 readRequest(client)
             } catch (_: GroupQueueRequestParser.TooLarge) {
@@ -432,6 +446,8 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         clientSockets.clear()
         executor.shutdownNow()
         tokens.clear()
+        GroupQueueTls.deleteKey(appContext, tlsKeyAlias)
+        certificateFingerprint = null
         synchronized(lock) {
             entries.clear()
             participants.clear()
