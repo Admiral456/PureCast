@@ -284,7 +284,7 @@ private fun PureCastScreen() {
                     PureCastUpdateManager.checkForUpdate(context.packageName, BuildConfig.VERSION_CODE)
                 }
                 updateStatusMessage = if (appUpdateInfo == null) {
-                    "Používáš nejnovější dostupnou verzi PureCast."
+                    "Zatím není zveřejněna novější stabilní verze PureCast."
                 } else {
                     "Je dostupná nová verze PureCast ${appUpdateInfo!!.versionName}."
                 }
