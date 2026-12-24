@@ -1,6 +1,7 @@
 # PureCast roadmap
 
 ## 0.37.0 — Signed in-app updates
+- [x] Restore persistent System/Light/Dark appearance settings and verify they survive APK packaging.
 - [x] Add an in-app GitHub Releases update checker.
 - [x] Download APKs to private app cache and verify SHA-256, package identity, version and signing certificate before installation.
 - [x] Use Android's package installer with explicit user approval and app-specific unknown-source permission handling.
