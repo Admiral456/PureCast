@@ -302,6 +302,7 @@ private fun PureCastScreen() {
         if (isDownloadingAppUpdate || isCheckingAppUpdate) return
         scope.launch {
             isDownloadingAppUpdate = true
+            pendingUpdateApk = null
             updateStatusIsError = false
             updateStatusMessage = "Stahuji aktualizaci a ověřuji její SHA-256 a podpis…"
             try {
