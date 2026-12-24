@@ -56,6 +56,10 @@ jobs:
           echo "PURECAST_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
       - name: Run unit tests and build signed release variants
+        env:
+          PURECAST_KEYSTORE_PASSWORD: ${{ secrets.PURECAST_KEYSTORE_PASSWORD }}
+          PURECAST_KEY_ALIAS: ${{ secrets.PURECAST_KEY_ALIAS }}
+          PURECAST_KEY_PASSWORD: ${{ secrets.PURECAST_KEY_PASSWORD }}
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleUnminified
 
       - name: Verify the signed user-facing APK
