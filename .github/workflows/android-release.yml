@@ -43,12 +43,13 @@ jobs:
           PURECAST_KEY_PASSWORD: ${{ secrets.PURECAST_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          for name in PURECAST_KEYSTORE_BASE64 PURECAST_KEYSTORE_PASSWORD PURECAST_KEY_ALIAS PURECAST_KEY_PASSWORD; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error::Missing required GitHub Actions secret: $name"
-              exit 1
-            fi
-          done
+          if [ -z "$PURECAST_KEYSTORE_BASE64" ] ||
+             [ -z "$PURECAST_KEYSTORE_PASSWORD" ] ||
+             [ -z "$PURECAST_KEY_ALIAS" ] ||
+             [ -z "$PURECAST_KEY_PASSWORD" ]; then
+            echo "::error::Missing one or more required PURECAST signing secrets."
+            exit 1
+          fi
           KEYSTORE_PATH="$RUNNER_TEMP/purecast-release.jks"
           printf '%s' "$PURECAST_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
