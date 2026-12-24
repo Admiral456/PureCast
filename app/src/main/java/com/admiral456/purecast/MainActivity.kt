@@ -2211,6 +2211,7 @@ private fun PureCastScreen(
                 }
             }
         }
+        }
 
         if (selectedTab == PureCastTab.SETTINGS) {
             item {
@@ -2253,7 +2254,6 @@ private fun PureCastScreen(
                     }
                 }
             }
-        }
         }
     }
 }
