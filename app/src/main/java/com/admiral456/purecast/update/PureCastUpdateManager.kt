@@ -251,7 +251,14 @@ object PureCastUpdateManager {
     }
 
     private fun openGithubAsset(url: String): HttpsURLConnection {
-        requireReleaseAssetUrl(url)
+        if (url == RELEASE_API) {
+            val apiUri = URI(url)
+            if (apiUri.scheme != "https" || apiUri.host != "api.github.com" ||
+                apiUri.path != "/repos/Admiral456/PureCast/releases/latest"
+            ) throw IOException("Neplatný zdroj aktualizačních metadat.")
+        } else {
+            requireReleaseAssetUrl(url)
+        }
         val connection = URL(url).openConnection() as? HttpsURLConnection
             ?: throw IOException("Aktualizace musí být stažena přes HTTPS.")
         connection.connectTimeout = 12_000
