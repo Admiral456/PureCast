@@ -66,7 +66,7 @@ Soubory `*.jks`, `*.keystore` a `*.base64.txt` jsou v `.gitignore`.
 
 1. Zvyš `versionCode` a `versionName` v `app/build.gradle.kts`. `versionCode` musí s každým vydáním růst.
 2. Název tagu musí odpovídat verzi, například `v0.37.0`.
-3. Po sloučení a ověření změn vytvoř a odešli tag:
+3. Po sloučení do `main` a ověření změn vytvoř a odešli tag. Release workflow odmítne tag, jehož commit ještě není součástí `main`:
 
    ```bash
    git tag v0.37.0
