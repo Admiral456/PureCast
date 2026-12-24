@@ -2,14 +2,16 @@ package com.admiral456.purecast.server
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import java.util.Base64
 import org.junit.Test
 
 class MediaTokenGeneratorTest {
     @Test
-    fun generatesTwelveCharacterUrlSafeToken() {
+    fun generatesFortyThreeCharacterUrlSafeToken() {
         val token = MediaTokenGenerator.create()
-        assertEquals(12, token.length)
-        assertTrue(token.matches(Regex("[A-Za-z0-9_-]{12}")))
+        assertEquals(43, token.length)
+        assertTrue(token.matches(Regex("[A-Za-z0-9_-]{43}")))
+        assertEquals(32, Base64.getUrlDecoder().decode(token).size)
     }
 
     @Test
