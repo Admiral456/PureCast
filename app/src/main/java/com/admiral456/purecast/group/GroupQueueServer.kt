@@ -68,6 +68,9 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         if (serverSocket?.isClosed == false) return hostCredentials()
         val ip = WifiNetworkResolver.localLanIpv4(appContext)
             ?: throw IllegalStateException("Telefon není připojený k použitelné místní Wi-Fi, hotspot nebo Ethernet IPv4 síti.")
+        synchronized(lock) {
+            participants[hostId]?.let { participants[hostId] = it.copy(mediaHostAddress = ip.hostAddress) }
+        }
         val tlsServer = GroupQueueTls.createServer(
             appContext,
             tlsKeyAlias,
