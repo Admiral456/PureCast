@@ -2265,7 +2265,7 @@ private fun PureCastScreen(
                                     clipboard.setPrimaryClip(
                                         ClipData.newPlainText(
                                             "PureCast pozvánka",
-                                            "${credentials.baseUrl}\n${credentials.inviteCode}"
+                                            "${credentials.baseUrl}\n${credentials.inviteCode}\n${credentials.certificateFingerprint}"
                                         )
                                     )
                                     Toast.makeText(appContext, "Pozvánka zkopírována.", Toast.LENGTH_SHORT).show()
