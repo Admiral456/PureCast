@@ -41,13 +41,8 @@ internal object GroupQueueTls {
         try {
             val now = System.currentTimeMillis()
             val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            val existingAliases = keyStore.aliases()
-            while (existingAliases.hasMoreElements()) {
-                val existingAlias = existingAliases.nextElement()
-                if (existingAlias.startsWith(KEY_ALIAS_PREFIX)) {
-                    keyStore.deleteEntry(existingAlias)
-                }
-            }
+            // A session owns only its own alias. Never invalidate another active session.
+            if (keyStore.containsAlias(keyAlias)) keyStore.deleteEntry(keyAlias)
 
             val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, KEYSTORE_PROVIDER)
             generator.initialize(
