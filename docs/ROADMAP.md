@@ -1,10 +1,18 @@
 # PureCast roadmap
 
+## 0.36.0 — Pinned TLS for multi-phone control
+- [x] Serve the shared-queue API over TLS 1.2 or newer using an Android Keystore-generated per-session certificate.
+- [x] Show the server certificate SHA-256 fingerprint in the host invitation.
+- [x] Require participants to enter the out-of-band fingerprint and pin it for every HTTPS request.
+- [x] Reject HTTP shared-queue addresses and mismatched certificates.
+- [x] Keep DLNA and TV-facing media streaming on the compatibility HTTP path; validate HTTPS TV support on hardware before changing that path.
+- [ ] Add end-to-end TLS tests on real Android devices and hotspot networks.
+
 ## 0.35.0 — Stronger media URL tokens
 - [x] Increase local media URL token entropy from 72 bits to 256 bits.
 - [x] Validate the new 43-character URL-safe token format in the media server and shared-queue URL validator.
 - [x] Add regression coverage for token length and URL-safe alphabet.
-- [ ] Replace plaintext app-to-app shared-queue HTTP with authenticated TLS and certificate pinning.
+- [x] Replace plaintext app-to-app shared-queue HTTP with pinned TLS and out-of-band certificate fingerprint verification.
 - [ ] Evaluate browser/TV HTTPS compatibility separately; preserve DLNA HTTP fallback for TVs that cannot validate the app's local certificate.
 
 
