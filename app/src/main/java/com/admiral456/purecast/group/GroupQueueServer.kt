@@ -53,7 +53,10 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
     @Volatile private var currentEntryId: String? = null
 
     init {
-        participants[hostId] = GroupQueueParticipant(hostId, cleanName(hostDisplayName), true)
+        participants[hostId] = GroupQueueParticipant(
+            hostId, cleanName(hostDisplayName), true,
+            WifiNetworkResolver.localLanIpv4(appContext)?.hostAddress
+        )
         tokens[hostToken] = hostId
     }
 
@@ -215,7 +218,7 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
                 respond(socket, 409, error("Skupina už dosáhla limitu $MAX_PARTICIPANTS telefonů."))
                 return
             }
-            participants[id] = GroupQueueParticipant(id, name, false)
+            participants[id] = GroupQueueParticipant(id, name, false, request.remote)
             tokens[token] = id
             revision++
         }
@@ -287,16 +290,20 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         val mime = json.optString("mimeType").trim().take(120)
         val url = json.optString("mediaUrl").trim()
         val size = if (json.isNull("sizeBytes")) null else json.optLong("sizeBytes", -1L)
-        if (title.isBlank() || mime.isBlank() || !validMediaUrl(url) || (size != null && size < 0L)) {
-            respond(socket, 400, error("Položka nemá platný název, MIME typ nebo odkaz do místní sítě."))
+        if (title.isBlank() || mime.isBlank() || (size != null && size < 0L)) {
+            respond(socket, 400, error("Položka nemá platný název, MIME typ nebo velikost."))
             return
         }
         synchronized(lock) {
-            // Re-check membership while holding the same lock used for queue insertion.
-            // This prevents an in-flight request from re-adding items after the host removes its sender.
+            // Bind every media URL to the source IP observed during the TLS join handshake.
+            // This prevents a participant from making the host's TV contact another LAN device.
             val sender = participants[participantId]
             if (sender == null) {
                 respond(socket, 401, error("Účastník už není součástí skupiny."))
+                return
+            }
+            if (!GroupQueueMediaUrlPolicy.isValid(url, sender.mediaHostAddress)) {
+                respond(socket, 400, error("Odkaz na médium musí patřit telefonu, který položku sdílí."))
                 return
             }
             if (entries.size >= MAX_ENTRIES) {
@@ -376,23 +383,6 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
 
     private fun recordFailure(remote: String) = joinLimiter.recordFailure(remote)
 
-    private fun validMediaUrl(value: String): Boolean {
-        if (value.length !in 1..MAX_URL_LENGTH) return false
-        return try {
-            val uri = URI(value)
-            if (uri.scheme != "http" || uri.userInfo != null || uri.port !in 1..65535 ||
-                uri.query != null || uri.fragment != null ||
-                !MEDIA_PATH_PATTERN.matches(uri.path.orEmpty())
-            ) return false
-            val host = uri.host ?: return false
-            if (!IPV4_PATTERN.matches(host)) return false
-            val address = InetAddress.getByName(host)
-            address is Inet4Address && address.isSiteLocalAddress &&
-                !address.isLoopbackAddress && !address.isLinkLocalAddress && !address.isAnyLocalAddress
-        } catch (_: Exception) {
-            false
-        }
-    }
 
     private fun cleanName(value: String) =
         value.trim().replace(Regex("[\\r\\n\\t]"), " ").take(40).ifBlank { "Telefon" }
@@ -464,9 +454,6 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         private const val CLIENT_KEEP_ALIVE_SECONDS = 30L
         private const val MAX_ENTRIES = 100
         private const val MAX_PARTICIPANTS = 16
-        private const val MAX_URL_LENGTH = 2_048
-        private val IPV4_PATTERN = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
-        private val MEDIA_PATH_PATTERN = Regex("^/media/[A-Za-z0-9_-]{43}$")
         private val random = SecureRandom()
         private const val INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
