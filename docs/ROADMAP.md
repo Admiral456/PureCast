@@ -12,7 +12,6 @@
 - [x] Increase local media URL token entropy from 72 bits to 256 bits.
 - [x] Validate the new 43-character URL-safe token format in the media server and shared-queue URL validator.
 - [x] Add regression coverage for token length and URL-safe alphabet.
-- [x] Replace plaintext app-to-app shared-queue HTTP with pinned TLS and out-of-band certificate fingerprint verification.
 - [ ] Evaluate browser/TV HTTPS compatibility separately; preserve DLNA HTTP fallback for TVs that cannot validate the app's local certificate.
 
 
