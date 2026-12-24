@@ -7,7 +7,7 @@ internal object MediaTokenGenerator {
     private val secureRandom = SecureRandom()
 
     fun create(): String {
-        val bytes = ByteArray(9)
+        val bytes = ByteArray(32)
         secureRandom.nextBytes(bytes)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
