@@ -5,32 +5,42 @@ import com.admiral456.purecast.network.WifiNetworkResolver
 import com.admiral456.purecast.network.readTextLimited
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
+import javax.net.ssl.HttpsURLConnection
+import java.net.InetAddress
 import java.net.URL
 
 object GroupQueueClient {
-    fun join(address: String, inviteCode: String, displayName: String, context: Context? = null): GroupQueueJoinResult {
+    fun join(
+        address: String,
+        inviteCode: String,
+        displayName: String,
+        certificateFingerprint: String,
+        context: Context? = null
+    ): GroupQueueJoinResult {
         val baseUrl = GroupQueueAddress.normalize(address)
+        val normalizedFingerprint = CertificateFingerprint.normalize(certificateFingerprint)
         val response = request(
             baseUrl, null, "POST", "/v1/join",
             JSONObject().put("code", inviteCode.trim().uppercase()).put("displayName", displayName.trim().take(40)),
-            context
+            context,
+            normalizedFingerprint
         )
         val credentials = GroupQueueCredentials(
             baseUrl = baseUrl,
             accessToken = response.getString("accessToken"),
             participantId = response.getString("participantId"),
             displayName = response.optString("displayName", displayName),
-            isHost = response.optBoolean("isHost", false)
+            isHost = response.optBoolean("isHost", false),
+            certificateFingerprint = normalizedFingerprint
         )
         return GroupQueueJoinResult(credentials, parseSnapshot(response.getJSONObject("snapshot")))
     }
 
     fun getState(credentials: GroupQueueCredentials, context: Context? = null) =
-        parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "GET", "/v1/state", null, context))
+        parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "GET", "/v1/state", null, context, credentials.certificateFingerprint))
 
     fun leave(credentials: GroupQueueCredentials, context: Context? = null) {
-        request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/leave", JSONObject(), context)
+        request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/leave", JSONObject(), context, credentials.certificateFingerprint)
     }
 
     fun removeParticipant(
@@ -44,7 +54,8 @@ object GroupQueueClient {
             "POST",
             "/v1/participants/remove",
             JSONObject().put("participantId", participantId),
-            context
+            context,
+            credentials.certificateFingerprint
         )
     )
 
@@ -72,7 +83,8 @@ object GroupQueueClient {
             request(
                 credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/move",
                 JSONObject().put("fromIndex", fromIndex).put("toIndex", toIndex),
-                context
+                context,
+                credentials.certificateFingerprint
             )
         )
 
@@ -91,7 +103,8 @@ object GroupQueueClient {
         method: String,
         path: String,
         body: JSONObject?,
-        context: Context?
+        context: Context?,
+        certificateFingerprint: String
     ): JSONObject {
         val targetUrl = URL(baseUrl.trimEnd('/') + path)
         val destination = try {
@@ -103,7 +116,10 @@ object GroupQueueClient {
             context?.let { WifiNetworkResolver.networkForAddress(it, address) }
         }
         val connection = (targetNetwork?.openConnection(targetUrl)
-            ?: targetUrl.openConnection()) as HttpURLConnection
+            ?: targetUrl.openConnection()) as HttpsURLConnection
+        val normalizedFingerprint = CertificateFingerprint.normalize(certificateFingerprint)
+        connection.sslSocketFactory = GroupQueueTls.createClientSocketFactory(normalizedFingerprint)
+        connection.hostnameVerifier = GroupQueueTls.createHostnameVerifier(normalizedFingerprint)
         try {
             connection.connectTimeout = 5_000
             connection.readTimeout = 6_000
