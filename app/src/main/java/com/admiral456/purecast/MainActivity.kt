@@ -2675,7 +2675,7 @@ private fun PureCastScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Aktualizace", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Aktualizace PureCast", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
                             "PureCast instaluje pouze oficiální APK. Před instalací kontroluje zdroj, SHA-256, identitu aplikace, verzi a shodu podpisového certifikátu.",
                             style = MaterialTheme.typography.bodySmall,
