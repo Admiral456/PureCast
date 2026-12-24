@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -108,6 +109,9 @@ import com.admiral456.purecast.playback.PlaybackControlAvailability
 import com.admiral456.purecast.playback.PureCastPlaybackService
 import com.admiral456.purecast.playback.PureCastRuntime
 import com.admiral456.purecast.server.TransferMetricsSnapshot
+import com.admiral456.purecast.update.PureCastUpdateInfo
+import com.admiral456.purecast.update.PureCastUpdateManager
+import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -228,8 +232,99 @@ private fun PureCastScreen() {
     var isSeekingPlayback by remember { mutableStateOf(false) }
     var playbackHealth by remember { mutableStateOf(PlaybackConnectionHealth()) }
     var transferStats by remember { mutableStateOf(TransferMetricsSnapshot()) }
+    var appUpdateInfo by remember { mutableStateOf<PureCastUpdateInfo?>(null) }
+    var updateStatusMessage by remember { mutableStateOf("Kontroluji dostupnost aktualizací…") }
+    var isCheckingAppUpdate by remember { mutableStateOf(false) }
+    var isDownloadingAppUpdate by remember { mutableStateOf(false) }
+    var pendingUpdateApk by remember { mutableStateOf<File?>(null) }
+    var updateStatusIsError by remember { mutableStateOf(false) }
+
+    val updateInstallPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apkFile = pendingUpdateApk
+        if (apkFile != null) {
+            if (PureCastUpdateManager.canInstallPackages(appContext)) {
+                runCatching { PureCastUpdateManager.launchInstaller(appContext, apkFile) }
+                    .onFailure {
+                        updateStatusMessage = it.message ?: "Instalátor aktualizace se nepodařilo otevřít."
+                        updateStatusIsError = true
+                    }
+            } else {
+                updateStatusMessage = "Instalace nebyla povolena. Povol PureCast instalovat neznámé aplikace a zkus pokračovat znovu."
+                updateStatusIsError = true
+            }
+        }
+    }
+
+    fun installDownloadedUpdate(apkFile: File) {
+        pendingUpdateApk = apkFile
+        if (PureCastUpdateManager.canInstallPackages(appContext)) {
+            runCatching { PureCastUpdateManager.launchInstaller(appContext, apkFile) }
+                .onFailure {
+                    updateStatusMessage = it.message ?: "Instalátor aktualizace se nepodařilo otevřít."
+                    updateStatusIsError = true
+                }
+        } else {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            )
+            updateInstallPermissionLauncher.launch(settingsIntent)
+        }
+    }
+
+    fun checkForAppUpdates() {
+        if (isCheckingAppUpdate || isDownloadingAppUpdate) return
+        scope.launch {
+            isCheckingAppUpdate = true
+            updateStatusIsError = false
+            updateStatusMessage = "Kontroluji GitHub releases…"
+            try {
+                appUpdateInfo = withContext(Dispatchers.IO) {
+                    PureCastUpdateManager.checkForUpdate(context.packageName, BuildConfig.VERSION_CODE)
+                }
+                updateStatusMessage = if (appUpdateInfo == null) {
+                    "Používáš nejnovější dostupnou verzi PureCast."
+                } else {
+                    "Je dostupná nová verze PureCast ${appUpdateInfo!!.versionName}."
+                }
+            } catch (error: Exception) {
+                updateStatusMessage = error.message ?: "Kontrola aktualizací se nezdařila."
+                updateStatusIsError = true
+            } finally {
+                isCheckingAppUpdate = false
+            }
+        }
+    }
+
+    fun downloadAndInstallAppUpdate() {
+        val update = appUpdateInfo ?: return
+        if (isDownloadingAppUpdate || isCheckingAppUpdate) return
+        scope.launch {
+            isDownloadingAppUpdate = true
+            updateStatusIsError = false
+            updateStatusMessage = "Stahuji aktualizaci a ověřuji její SHA-256 a podpis…"
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    PureCastUpdateManager.downloadAndVerify(appContext, update)
+                }
+                updateStatusMessage = "APK byla ověřena. Předávám ji instalačnímu programu Androidu…"
+                installDownloadedUpdate(apkFile)
+            } catch (error: Exception) {
+                updateStatusMessage = error.message ?: "Aktualizaci se nepodařilo bezpečně stáhnout."
+                updateStatusIsError = true
+            } finally {
+                isDownloadingAppUpdate = false
+            }
+        }
+    }
 
     val activeDevice = devices.firstOrNull { it.id == selectedDeviceId }
+    LaunchedEffect(Unit) {
+        checkForAppUpdates()
+    }
+
     DisposableEffect(groupServer) {
         onDispose { groupServer?.close() }
     }
@@ -1007,6 +1102,72 @@ private fun PureCastScreen() {
                         HeaderTag("Bez převodu")
                         HeaderTag("Lokální síť")
                     }
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Aktualizace PureCast", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Nainstalovaná verze ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (isCheckingAppUpdate || isDownloadingAppUpdate) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                    Text(
+                        updateStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (updateStatusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    appUpdateInfo?.let { available ->
+                        Text(
+                            "Dostupná verze ${available.versionName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (available.releaseNotes.isNotBlank()) {
+                            Text(
+                                available.releaseNotes.take(700),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { downloadAndInstallAppUpdate() },
+                            enabled = !isCheckingAppUpdate && !isDownloadingAppUpdate,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(13.dp)
+                        ) {
+                            Text(if (isDownloadingAppUpdate) "Stahuji a ověřuji…" else "Stáhnout a nainstalovat")
+                        }
+                    }
+                    if (pendingUpdateApk != null && !isDownloadingAppUpdate) {
+                        OutlinedButton(
+                            onClick = { pendingUpdateApk?.let { installDownloadedUpdate(it) } },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(13.dp)
+                        ) { Text("Pokračovat v instalaci") }
+                    }
+                    OutlinedButton(
+                        onClick = { checkForAppUpdates() },
+                        enabled = !isCheckingAppUpdate && !isDownloadingAppUpdate,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(13.dp)
+                    ) { Text("Zkontrolovat aktualizace") }
                 }
             }
         }
