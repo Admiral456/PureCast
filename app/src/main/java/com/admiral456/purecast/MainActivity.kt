@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -71,7 +72,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,6 +112,8 @@ import com.admiral456.purecast.playback.PlaybackControlAvailability
 import com.admiral456.purecast.playback.PureCastPlaybackService
 import com.admiral456.purecast.playback.PureCastRuntime
 import com.admiral456.purecast.server.TransferMetricsSnapshot
+import com.admiral456.purecast.settings.AppearanceMode
+import com.admiral456.purecast.settings.PureCastPreferences
 import com.admiral456.purecast.update.PureCastUpdateInfo
 import com.admiral456.purecast.update.PureCastUpdateManager
 import java.io.File
@@ -124,7 +130,8 @@ private enum class PureCastTab(val label: String, val glyph: String) {
     CONNECT("Připojit", "TV"),
     GALLERY("Galerie", "▦"),
     QUEUE("Fronta", "≡"),
-    PLAYBACK("Přehrávač", "▶")
+    PLAYBACK("Přehrávač", "▶"),
+    SETTINGS("Nastavení", "⚙")
 }
 private const val MAX_GALLERY_SCAN_ITEMS = 250
 
@@ -151,12 +158,23 @@ private val PureCastDark = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    private var appearanceMode by mutableStateOf(AppearanceMode.SYSTEM)
+    private val preferences by lazy { PureCastPreferences(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appearanceMode = preferences.appearanceMode()
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) PureCastDark else PureCastLight) {
+            val useDarkColors = appearanceMode.usesDarkColors(isSystemInDarkTheme())
+            MaterialTheme(colorScheme = if (useDarkColors) PureCastDark else PureCastLight) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    PureCastScreen()
+                    PureCastScreen(
+                        appearanceMode = appearanceMode,
+                        onAppearanceModeChange = { mode ->
+                            appearanceMode = mode
+                            preferences.setAppearanceMode(mode)
+                        }
+                    )
                 }
             }
         }
@@ -176,7 +194,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PureCastScreen() {
+private fun PureCastScreen(
+    appearanceMode: AppearanceMode,
+    onAppearanceModeChange: (AppearanceMode) -> Unit
+) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
@@ -2189,6 +2210,48 @@ private fun PureCastScreen() {
                     )
                 }
             }
+        if (selectedTab == PureCastTab.SETTINGS) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SectionTitle("Nastavení", "Uprav vzhled aplikace PureCast.")
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Vzhled", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Zvol, jestli má PureCast sledovat nastavení telefonu, nebo používat pevné světlé či tmavé barvy.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column(modifier = Modifier.selectableGroup()) {
+                                AppearanceMode.entries.forEach { mode ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .selectable(
+                                                selected = appearanceMode == mode,
+                                                onClick = { onAppearanceModeChange(mode) },
+                                                role = Role.RadioButton
+                                            )
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(selected = appearanceMode == mode, onClick = null)
+                                        Text(mode.title, style = MaterialTheme.typography.bodyLarge)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         }
         }
     }
