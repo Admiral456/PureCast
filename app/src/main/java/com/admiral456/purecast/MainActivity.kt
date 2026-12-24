@@ -1581,7 +1581,7 @@ private fun PureCastScreen() {
                             value = groupFingerprintInput,
                             onValueChange = {
                                 groupFingerprintInput = it.filter { ch ->
-                                    ch.isDigit() || ch.lowercaseChar() in 'a'..'f'
+                                    ch in '0'..'9' || ch.lowercaseChar() in 'a'..'f'
                                 }.take(64).uppercase()
                             },
                             modifier = Modifier.fillMaxWidth(),
