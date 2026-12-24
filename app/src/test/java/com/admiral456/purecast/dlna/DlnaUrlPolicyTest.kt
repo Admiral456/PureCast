@@ -37,6 +37,8 @@ class DlnaUrlPolicyTest {
         assertTrue(DlnaUrlPolicy.isSameDeviceUrl(location, "http://192.168.1.40:1400/control"))
         assertFalse(DlnaUrlPolicy.isSameDeviceUrl(location, "http://192.168.1.41:1400/control"))
         assertFalse(DlnaUrlPolicy.isSameDeviceUrl(location, "http://attacker.example/control"))
+        assertFalse(DlnaUrlPolicy.isSameDeviceUrl("http://attacker.example/device.xml", "http://attacker.example/control"))
+        assertFalse(DlnaUrlPolicy.isSameDeviceUrl(location, "https://192.168.1.40/control"))
         assertFalse(DlnaUrlPolicy.isSameDeviceUrl(location, "http://user@192.168.1.40/control"))
     }
 }
