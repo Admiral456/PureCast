@@ -1,5 +1,14 @@
 # PureCast roadmap
 
+## 0.37.0 — Signed in-app updates
+- [x] Add an in-app GitHub Releases update checker.
+- [x] Download APKs to private app cache and verify SHA-256, package identity, version and signing certificate before installation.
+- [x] Use Android's package installer with explicit user approval and app-specific unknown-source permission handling.
+- [x] Add a permanent-keystore release workflow and update manifest assets.
+- [ ] Create and store the permanent release signing key in GitHub Actions secrets.
+- [ ] Publish the first stable signed release and complete the one-time signature migration on devices using old CI debug builds.
+- [ ] Test upgrade-over-existing-installation on physical Android phones.
+
 ## 0.36.0 — Pinned TLS for multi-phone control
 - [x] Serve the shared-queue API over TLS 1.2 or newer using an Android Keystore-generated per-session certificate.
 - [x] Show the server certificate SHA-256 fingerprint in the host invitation.
