@@ -72,11 +72,11 @@ object GroupQueueClient {
             .put("mimeType", mimeType.take(120))
             .put("mediaUrl", mediaUrl)
             .put("sizeBytes", sizeBytes ?: JSONObject.NULL)
-        return parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/add", payload, context))
+        return parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/add", payload, context, credentials.certificateFingerprint))
     }
 
     fun remove(credentials: GroupQueueCredentials, entryId: String, context: Context? = null) =
-        parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/remove", JSONObject().put("id", entryId), context))
+        parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/remove", JSONObject().put("id", entryId), context, credentials.certificateFingerprint))
 
     fun move(credentials: GroupQueueCredentials, fromIndex: Int, toIndex: Int, context: Context? = null) =
         parseSnapshot(
@@ -93,7 +93,8 @@ object GroupQueueClient {
             request(
                 credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/current",
                 JSONObject().put("id", entryId ?: ""),
-                context
+                context,
+                credentials.certificateFingerprint
             )
         )
 
