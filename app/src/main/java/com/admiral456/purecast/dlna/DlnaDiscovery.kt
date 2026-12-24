@@ -7,7 +7,9 @@ import android.net.Network
 import com.admiral456.purecast.network.WifiNetworkResolver
 import com.admiral456.purecast.network.readBytesLimited
 import java.net.DatagramPacket
-import java.net.DatagramSocket
+import java.net.MulticastSocket
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.InetAddress
 import java.net.URL
 import javax.xml.parsers.DocumentBuilderFactory
@@ -23,13 +25,27 @@ class DlnaDiscovery(context: Context) {
     }
 
     private fun discoverBlocking(timeoutMs: Long): List<DlnaDevice> {
+        val activeWifiNetwork = WifiNetworkResolver.activeWifiNetwork(appContext)
+        val localIpv4 = WifiNetworkResolver.localLanIpv4(appContext)
+        // If a SoftAP address was selected, do not bind to an unrelated upstream
+        // Wi-Fi network merely because it is active. Bind the socket to the AP
+        // interface instead when Android does not expose a matching Network.
+        val wifiNetwork = if (localIpv4 != null) {
+            WifiNetworkResolver.networkForAddress(appContext, localIpv4)
+        } else {
+            activeWifiNetwork
+        }
+        if (wifiNetwork == null && localIpv4 == null) {
+            throw IllegalStateException(
+                "Pro místní připojení není dostupná Wi-Fi ani hotspot. Zapni hotspot telefonu a připoj k němu televizi, nebo připoj obě zařízení ke stejné Wi-Fi síti. Samotná mobilní data pro přímé DLNA spojení nestačí."
+            )
+        }
         val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val multicastLock = wifi.createMulticastLock("PureCast-SSDP").apply {
             setReferenceCounted(false)
             acquire()
         }
-        val wifiNetwork = WifiNetworkResolver.activeWifiNetwork(appContext)
-        val locations = linkedSetOf<String>()
+        val locations = linkedMapOf<String, InetAddress>()
         val searchTargets = listOf(
             "urn:schemas-upnp-org:device:MediaRenderer:1",
             "urn:schemas-upnp-org:device:MediaRenderer:2",
@@ -37,13 +53,25 @@ class DlnaDiscovery(context: Context) {
         )
 
         try {
-            DatagramSocket().use { socket ->
-                wifiNetwork?.let { network ->
+            MulticastSocket(null).use { socket ->
+                if (wifiNetwork != null) {
                     try {
-                        network.bindSocket(socket)
+                        wifiNetwork.bindSocket(socket)
                     } catch (error: Exception) {
                         throw IllegalStateException(
                             "Vyhledávání televizorů se nepodařilo navázat na Wi-Fi síť.",
+                            error
+                        )
+                    }
+                } else {
+                    val localAddress = localIpv4
+                        ?: throw IllegalStateException("Není dostupná místní IPv4 adresa pro vyhledání televizoru.")
+                    try {
+                        socket.bind(InetSocketAddress(localAddress, 0))
+                        NetworkInterface.getByInetAddress(localAddress)?.let { socket.networkInterface = it }
+                    } catch (error: Exception) {
+                        throw IllegalStateException(
+                            "Vyhledávání televizorů se nepodařilo navázat na místní hotspot nebo síť.",
                             error
                         )
                     }
@@ -73,9 +101,9 @@ class DlnaDiscovery(context: Context) {
                                 line.substring(0, colon).trim().equals("LOCATION", ignoreCase = true)
                             ) line.substring(colon + 1).trim() else null
                         }.firstOrNull()?.takeIf {
-                            it.startsWith("http://", true) || it.startsWith("https://", true)
+                            DlnaUrlPolicy.isLocationFromSource(it, packet.address)
                         }
-                        if (location != null) locations.add(location)
+                        if (location != null) locations.putIfAbsent(location, packet.address)
                     } catch (_: java.net.SocketTimeoutException) {
                         // Continue collecting replies until the search window expires.
                     }
@@ -84,10 +112,14 @@ class DlnaDiscovery(context: Context) {
         } finally {
             if (multicastLock.isHeld) multicastLock.release()
         }
-        return locations.mapNotNull { location -> loadRendererDescription(location, wifiNetwork) }.distinctBy { it.id }
+        return locations.mapNotNull { (location, sourceAddress) ->
+            val targetNetwork = WifiNetworkResolver.networkForAddress(appContext, sourceAddress)
+            loadRendererDescription(location, sourceAddress, targetNetwork)
+        }.distinctBy { it.id }
     }
 
-    private fun loadRendererDescription(location: String, network: Network?): DlnaDevice? {
+    private fun loadRendererDescription(location: String, sourceAddress: InetAddress, network: Network?): DlnaDevice? {
+        if (!DlnaUrlPolicy.isLocationFromSource(location, sourceAddress)) return null
         val url = URL(location)
         val connection = try {
             (if (network != null) network.openConnection(url) else url.openConnection()) as java.net.HttpURLConnection
@@ -97,6 +129,7 @@ class DlnaDiscovery(context: Context) {
         connection.connectTimeout = 4_000
         connection.readTimeout = 4_000
         connection.requestMethod = "GET"
+        connection.instanceFollowRedirects = false
         connection.setRequestProperty("Accept-Encoding", "identity")
         return try {
             if (connection.responseCode !in 200..299) return null
@@ -142,13 +175,17 @@ class DlnaDiscovery(context: Context) {
             val urlBaseText = document.getElementsByTagName("URLBase")
                 .item(0)?.textContent?.trim().orEmpty()
             val controlBase = if (urlBaseText.isNotBlank()) URL(urlBaseText) else URL(location)
+            if (!DlnaUrlPolicy.isSameDeviceUrl(location, controlBase.toExternalForm())) return null
             val resolvedControlUrl = URL(controlBase, controlPath).toExternalForm()
+            if (!DlnaUrlPolicy.isSameDeviceUrl(location, resolvedControlUrl)) return null
             val resolvedConnectionManagerUrl = connectionManagerPath?.let {
                 URL(controlBase, it).toExternalForm()
             }
-            val udn = deviceElement.firstText("UDN").takeIf { it.isNotBlank() }
+            if (resolvedConnectionManagerUrl != null &&
+                !DlnaUrlPolicy.isSameDeviceUrl(location, resolvedConnectionManagerUrl)
+            ) return null
             DlnaDevice(
-                id = udn ?: location,
+                id = deviceElement.firstText("UDN").ifBlank { location },
                 friendlyName = deviceElement.firstText("friendlyName").ifBlank { "DLNA televizor" },
                 manufacturer = deviceElement.firstText("manufacturer").ifBlank { null },
                 modelName = deviceElement.firstText("modelName").ifBlank { null },
@@ -156,8 +193,7 @@ class DlnaDiscovery(context: Context) {
                 avTransportControlUrl = resolvedControlUrl,
                 serviceType = serviceType,
                 connectionManagerControlUrl = resolvedConnectionManagerUrl,
-                connectionManagerServiceType = connectionManagerType,
-                udn = udn
+                connectionManagerServiceType = connectionManagerType
             )
         } catch (_: Exception) {
             null

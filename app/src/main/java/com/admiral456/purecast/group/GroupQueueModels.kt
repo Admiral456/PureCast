@@ -14,7 +14,8 @@ data class GroupQueueEntry(
 data class GroupQueueParticipant(
     val id: String,
     val displayName: String,
-    val isHost: Boolean
+    val isHost: Boolean,
+    val mediaHostAddress: String? = null
 )
 
 data class GroupQueueSnapshot(
@@ -31,7 +32,8 @@ data class GroupQueueCredentials(
     val participantId: String,
     val displayName: String,
     val isHost: Boolean,
-    val inviteCode: String? = null
+    val inviteCode: String? = null,
+    val certificateFingerprint: String
 )
 
 data class GroupQueueJoinResult(
@@ -63,6 +65,18 @@ object GroupQueueLogic {
 
     fun currentIndex(entries: List<GroupQueueEntry>, currentEntryId: String?): Int =
         if (currentEntryId == null) -1 else entries.indexOfFirst { it.id == currentEntryId }
+
+    fun entriesFromParticipant(
+        entries: List<GroupQueueEntry>,
+        participantId: String
+    ): List<GroupQueueEntry> = entries.filter { it.senderParticipantId == participantId }
+
+    fun currentEntryAfterParticipantRemoval(
+        currentEntryId: String?,
+        removedEntries: List<GroupQueueEntry>
+    ): String? = currentEntryId?.takeUnless { current ->
+        removedEntries.any { it.id == current }
+    }
 
     fun nextEntry(entries: List<GroupQueueEntry>, currentEntryId: String?): GroupQueueEntry? {
         val index = nextIndex(currentIndex(entries, currentEntryId), entries.size) ?: return null

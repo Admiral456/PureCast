@@ -6,9 +6,9 @@ import org.junit.Test
 
 class GroupQueueAddressTest {
     @Test
-    fun normalizesBareLocalAddressAndHttpUrl() {
-        assertEquals("http://192.168.1.20:49152", GroupQueueAddress.normalize("192.168.1.20:49152"))
-        assertEquals("http://10.0.0.12:8080", GroupQueueAddress.normalize("http://10.0.0.12:8080/"))
+    fun normalizesBareLocalAddressAndHttpsUrl() {
+        assertEquals("https://192.168.1.20:49152", GroupQueueAddress.normalize("192.168.1.20:49152"))
+        assertEquals("https://10.0.0.12:8080", GroupQueueAddress.normalize("https://10.0.0.12:8080/"))
     }
 
     @Test
@@ -22,9 +22,9 @@ class GroupQueueAddressTest {
     }
 
     @Test
-    fun rejectsUnsupportedSchemesAndPaths() {
+    fun rejectsPlainHttpAndPaths() {
         assertThrows(IllegalArgumentException::class.java) {
-            GroupQueueAddress.normalize("https://192.168.1.20:49152")
+            GroupQueueAddress.normalize("http://192.168.1.20:49152")
         }
         assertThrows(IllegalArgumentException::class.java) {
             GroupQueueAddress.normalize("192.168.1.20:49152/admin")
