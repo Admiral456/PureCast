@@ -9,6 +9,14 @@ class PureCastUpdateManagerTest {
     private val validDigest = "0123456789abcdef".repeat(4)
 
     @Test
+    fun updaterRedirectsAreLimitedToGithubAssetHosts() {
+        assertTrue(PureCastUpdateManager.isAllowedRedirectHost("release-assets.githubusercontent.com"))
+        assertTrue(PureCastUpdateManager.isAllowedRedirectHost("objects.githubusercontent.com"))
+        assertFalse(PureCastUpdateManager.isAllowedRedirectHost("attacker.example"))
+        assertFalse(PureCastUpdateManager.isAllowedRedirectHost("github.com"))
+    }
+
+    @Test
     fun acceptsOnlyAReleaseWithHigherVersionCode() {
         assertTrue(PureCastUpdateManager.isUpdateAvailable(38, 37))
         assertFalse(PureCastUpdateManager.isUpdateAvailable(37, 37))
