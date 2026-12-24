@@ -7,8 +7,8 @@ PureCast používá jeden Android APK pro telefony Samsung, Xiaomi, Redmi i dal�
 ## Aktuální chování
 
 - Jeden telefon založí skupinu a stane se hostitelem.
-- Hostitel předá ostatním adresu ve tvaru `http://IP:PORT` a osmiznakový pozvánkový kód.
-- Ostatní telefony zadají adresu a kód v sekci **Sdílená fronta**.
+- Hostitel předá ostatním HTTPS adresu ve tvaru `https://IP:PORT`, osmiznakový pozvánkový kód a 64znakový SHA-256 otisk certifikátu.
+- Ostatní telefony zadají adresu, kód a přesný SHA-256 otisk certifikátu v sekci **Sdílená fronta**. Otisk je nutné ověřit přímo u hostitele nebo jiným důvěryhodným kanálem; nepřijímej neznámý otisk.
 - Každý účastník může do společné fronty přidat vybrané fotografie a videa.
 - Hostitel jako jediný může změnit pořadí, odebrat položky a spouštět přehrávání na vybrané DLNA televizi. Ovládací karta přehrávání zůstává viditelná i u média od jiného telefonu a umožňuje přechod na předchozí a další položku.
 - Všichni připojení účastníci vidí stejný seznam a jeho stav se obnovuje přibližně každé dvě sekundy.
@@ -27,7 +27,8 @@ Originální data zůstávají v odesílajícím telefonu. PureCast je nepřevá
 - Telefon, který přidal médium, musí zůstat dostupný, dokud se jeho položka přehrává. Force-stop, ukončení procesu nebo změna sítě může odkaz přerušit.
 - Odkazy na média mají platnost šest hodin. Po vypršení je potřeba položku z telefonu znovu přidat.
 - Skupina i fronta jsou pouze v paměti. Po ukončení hostitelské aplikace se relace neobnoví.
-- Síťové řízení i přenos médií zatím používají HTTP bez TLS. 256bitový token ztěžuje uhodnutí odkazu, ale nešifruje komunikaci a nechrání před odposlechem v místní síti. Připojuj pouze důvěryhodná zařízení a používej soukromou síť.
+- Řízení sdílené fronty mezi telefony používá HTTPS s připnutým SHA-256 otiskem hostitelského certifikátu. Nesprávný nebo změněný otisk připojení odmítne.
+- Samotný přenos médií do televizoru stále používá místní HTTP, protože některé DLNA televize a starší TV prohlížeče neumí bezpečně ověřit lokální certifikát. 256bitový token ztěžuje uhodnutí odkazu, ale nešifruje tento mediální přenos. Používej důvěryhodnou soukromou síť; na veřejné nebo nedůvěryhodné Wi-Fi PureCast nepoužívej.
 - Sdílené přehrávání zatím ovládá hostitel přes DLNA. Prohlížeč televize nemá dálkové ovládání sdílené fronty.
 - Párování QR kódem zatím není implementováno; adresa a kód se předávají ručně.
 - Při explicitním odpojení účastníka hostitel zneplatní jeho token a odebere jeho položky z fronty.
