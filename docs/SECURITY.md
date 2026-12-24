@@ -35,6 +35,14 @@ Use PureCast only on a trusted private Wi-Fi network or hotspot. Do not use shar
 - The browser fallback must retain a working route for older TVs that cannot validate a local certificate.
 - Direct Play continues to pass original media bytes without transcoding, recompression or resizing.
 
+## Signed in-app updates
+
+- Stable update APKs are signed with a single permanent release key held only in GitHub Actions secrets.
+- The app downloads assets only from this repository's GitHub Releases, checks the SHA-256 sidecar, package name, version and installed signing certificate, and rejects mismatches before opening Android's package installer.
+- GitHub Actions test artifacts use ephemeral debug signing and must never be treated as stable update packages.
+- The permanent signing key is not embedded in the app or repository. Losing it prevents future in-place updates; rotating it requires a deliberate migration.
+- Android still requires the user to approve each sideloaded installation.
+
 ## Required follow-up validation
 
 - Run Android unit tests and debug/release/unminified APK packaging in CI.
