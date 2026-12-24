@@ -126,6 +126,8 @@ import com.admiral456.purecast.server.TvPairingDeepLink
 import com.admiral456.purecast.server.TvPairingLaunch
 import com.admiral456.purecast.settings.AppearanceMode
 import com.admiral456.purecast.settings.PureCastPreferences
+import com.admiral456.purecast.update.PureCastUpdateInfo
+import com.admiral456.purecast.update.PureCastUpdateManager
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -246,6 +248,7 @@ private fun PureCastScreen(
     var sharedSnapshot by remember { mutableStateOf<GroupQueueSnapshot?>(null) }
     var groupAddressInput by remember { mutableStateOf("") }
     var groupCodeInput by remember { mutableStateOf("") }
+    var groupFingerprintInput by remember { mutableStateOf("") }
     var sharedBusy by remember { mutableStateOf(false) }
     var sharedSyncError by remember { mutableStateOf<String?>(null) }
     var mediaImportJob by remember { mutableStateOf<Job?>(null) }
@@ -298,6 +301,99 @@ private fun PureCastScreen(
 
     DisposableEffect(Unit) {
         onDispose { currentAmbientJob?.cancel() }
+    }
+
+    var appUpdateInfo by remember { mutableStateOf<PureCastUpdateInfo?>(null) }
+    var updateStatusMessage by remember { mutableStateOf("Kontroluji dostupnost aktualizací…") }
+    var isCheckingAppUpdate by remember { mutableStateOf(false) }
+    var isDownloadingAppUpdate by remember { mutableStateOf(false) }
+    var pendingUpdateApk by remember { mutableStateOf<File?>(null) }
+    var updateStatusIsError by remember { mutableStateOf(false) }
+
+    val updateInstallPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apkFile = pendingUpdateApk
+        if (apkFile != null) {
+            if (PureCastUpdateManager.canInstallPackages(appContext)) {
+                runCatching { PureCastUpdateManager.launchInstaller(appContext, apkFile) }
+                    .onFailure {
+                        updateStatusMessage = it.message ?: "Instalátor aktualizace se nepodařilo otevřít."
+                        updateStatusIsError = true
+                    }
+            } else {
+                updateStatusMessage = "Instalace nebyla povolena. Povol PureCast instalovat neznámé aplikace a zkus pokračovat znovu."
+                updateStatusIsError = true
+            }
+        }
+    }
+
+    fun installDownloadedUpdate(apkFile: File) {
+        pendingUpdateApk = apkFile
+        if (PureCastUpdateManager.canInstallPackages(appContext)) {
+            runCatching { PureCastUpdateManager.launchInstaller(appContext, apkFile) }
+                .onFailure {
+                    updateStatusMessage = it.message ?: "Instalátor aktualizace se nepodařilo otevřít."
+                    updateStatusIsError = true
+                }
+        } else {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            )
+            updateInstallPermissionLauncher.launch(settingsIntent)
+        }
+    }
+
+    fun checkForAppUpdates() {
+        if (isCheckingAppUpdate || isDownloadingAppUpdate) return
+        scope.launch {
+            isCheckingAppUpdate = true
+            updateStatusIsError = false
+            updateStatusMessage = "Kontroluji GitHub releases…"
+            try {
+                appUpdateInfo = withContext(Dispatchers.IO) {
+                    PureCastUpdateManager.checkForUpdate(context.packageName, BuildConfig.VERSION_CODE)
+                }
+                updateStatusMessage = if (appUpdateInfo == null) {
+                    "Zatím není zveřejněna novější stabilní verze PureCast."
+                } else {
+                    "Je dostupná nová verze PureCast ${appUpdateInfo!!.versionName}."
+                }
+            } catch (error: Exception) {
+                updateStatusMessage = error.message ?: "Kontrola aktualizací se nezdařila."
+                updateStatusIsError = true
+            } finally {
+                isCheckingAppUpdate = false
+            }
+        }
+    }
+
+    fun downloadAndInstallAppUpdate() {
+        val update = appUpdateInfo ?: return
+        if (isDownloadingAppUpdate || isCheckingAppUpdate) return
+        scope.launch {
+            isDownloadingAppUpdate = true
+            pendingUpdateApk = null
+            updateStatusIsError = false
+            updateStatusMessage = "Stahuji aktualizaci a ověřuji její SHA-256 a podpis…"
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    PureCastUpdateManager.downloadAndVerify(appContext, update)
+                }
+                updateStatusMessage = "APK byla ověřena. Předávám ji instalačnímu programu Androidu…"
+                installDownloadedUpdate(apkFile)
+            } catch (error: Exception) {
+                updateStatusMessage = error.message ?: "Aktualizaci se nepodařilo bezpečně stáhnout."
+                updateStatusIsError = true
+            } finally {
+                isDownloadingAppUpdate = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        checkForAppUpdates()
     }
 
     val activeDevice = devices.firstOrNull { it.id == selectedDeviceId }
@@ -1075,6 +1171,7 @@ private fun PureCastScreen(
                 sharedSnapshot = server.snapshot()
                 groupAddressInput = credentials.baseUrl
                 groupCodeInput = credentials.inviteCode.orEmpty()
+                groupFingerprintInput = credentials.certificateFingerprint
                 status = "Sdílená skupina byla založena. Ostatní telefony připoj přes adresu a pozvánkový kód."
                 isError = false
             } catch (error: Exception) {
@@ -1097,6 +1194,7 @@ private fun PureCastScreen(
                         groupAddressInput,
                         groupCodeInput,
                         "${senderInfo.brand.displayName} ${senderInfo.model}",
+                        groupFingerprintInput,
                         appContext
                     )
                 }
@@ -2115,6 +2213,18 @@ private fun PureCastScreen(
                             label = { Text("Pozvánkový kód") },
                             placeholder = { Text("8 znaků") }
                         )
+                        OutlinedTextField(
+                            value = groupFingerprintInput,
+                            onValueChange = {
+                                groupFingerprintInput = it.filter { ch ->
+                                    ch in '0'..'9' || ch.lowercaseChar() in 'a'..'f'
+                                }.take(64).uppercase()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("SHA-256 otisk certifikátu hostitele") },
+                            placeholder = { Text("64 hexadecimálních znaků") }
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { createSharedGroup() },
@@ -2125,7 +2235,7 @@ private fun PureCastScreen(
                             }
                             OutlinedButton(
                                 onClick = { joinSharedGroup() },
-                                enabled = !sharedBusy && groupAddressInput.isNotBlank() && groupCodeInput.length == 8,
+                                enabled = !sharedBusy && groupAddressInput.isNotBlank() && groupCodeInput.length == 8 && groupFingerprintInput.length == 64,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Připojit se")
@@ -2147,6 +2257,8 @@ private fun PureCastScreen(
                         if (credentials.isHost) {
                             Text("Adresa: ${credentials.baseUrl}", style = MaterialTheme.typography.bodySmall)
                             Text("Pozvánkový kód: ${credentials.inviteCode}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("SHA-256 otisk certifikátu:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text(credentials.certificateFingerprint, style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(
                                 onClick = {
                                     val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -2159,7 +2271,7 @@ private fun PureCastScreen(
                                     Toast.makeText(appContext, "Pozvánka zkopírována.", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("Kopírovat adresu a kód") }
+                            ) { Text("Kopírovat pozvánku včetně otisku") }
                         } else {
                             Text(
                                 "Přidávat položky může každý účastník. Přehrávání, odebírání a změnu pořadí řídí hostitel.",
@@ -2529,6 +2641,63 @@ private fun PureCastScreen(
                                     RadioButton(selected = appearanceMode == mode, onClick = null)
                                     Text(mode.title, style = MaterialTheme.typography.bodyLarge)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Aktualizace PureCast", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Nainstalovaná verze ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (isCheckingAppUpdate || isDownloadingAppUpdate) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                        Text(
+                            updateStatusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (updateStatusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        appUpdateInfo?.let { available ->
+                            Text(
+                                "Dostupná verze ${available.versionName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (available.releaseNotes.isNotBlank()) {
+                                Text(
+                                    available.releaseNotes.take(700),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 5,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { checkForAppUpdates() },
+                                enabled = !isCheckingAppUpdate && !isDownloadingAppUpdate,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Zkontrolovat") }
+                            if (appUpdateInfo != null) {
+                                Button(
+                                    onClick = { downloadAndInstallAppUpdate() },
+                                    enabled = !isCheckingAppUpdate && !isDownloadingAppUpdate,
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Nainstalovat") }
                             }
                         }
                     }
