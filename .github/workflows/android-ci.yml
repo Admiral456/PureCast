@@ -2,9 +2,13 @@ name: Android CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - "security/**"
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - "feature/**"
   workflow_dispatch:
 
 permissions:
@@ -70,6 +74,6 @@ jobs:
       - name: Upload one standalone PureCast APK
         uses: actions/upload-artifact@v7
         with:
-          name: PureCast-Android
+          name: PureCast-Test-Android
           path: app/build/outputs/apk/PureCast.apk
           if-no-files-found: error
