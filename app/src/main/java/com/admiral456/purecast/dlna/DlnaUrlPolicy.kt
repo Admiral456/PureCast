@@ -13,13 +13,9 @@ internal object DlnaUrlPolicy {
         if (source !is Inet4Address || !isLocalAddress(source)) return false
         val uri = parseHttpUri(location) ?: return false
         val host = uri.host ?: return false
-        return try {
-            val advertised = InetAddress.getByName(host)
-            advertised is Inet4Address &&
-                advertised.address.contentEquals(source.address)
-        } catch (_: Exception) {
-            false
-        }
+        // Require the literal IPv4 address from the UDP packet; DNS names could be rebound
+        // between discovery and the later SOAP request.
+        return host == source.hostAddress
     }
 
     fun isSameDeviceUrl(deviceLocation: String, candidate: String): Boolean {
