@@ -14,7 +14,8 @@ data class GroupQueueEntry(
 data class GroupQueueParticipant(
     val id: String,
     val displayName: String,
-    val isHost: Boolean
+    val isHost: Boolean,
+    val mediaHostAddress: String? = null
 )
 
 data class GroupQueueSnapshot(
