@@ -14,6 +14,7 @@ captures/
 # Signing files
 *.jks
 *.keystore
+*.base64.txt
 keystore.properties
 
 # OS
