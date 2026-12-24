@@ -1038,13 +1038,13 @@ class LocalMediaServer(private val context: Context) : Closeable {
         private const val MAX_QUEUED_CLIENTS = 32
         private const val CLIENT_KEEP_ALIVE_SECONDS = 30L
         private const val TOKEN_LIFETIME_MS = 6 * 60 * 60 * 1_000L
-        private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_-]{12}$")
+        private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_-]{43}$")
         private const val QR_IMAGE_SIZE = 320
         private const val MAX_AMBIENT_ITEMS = 150
         private const val MIN_AMBIENT_INTERVAL_SECONDS = 3
         private const val MAX_AMBIENT_INTERVAL_SECONDS = 60
         private val AMBIENT_STYLES = setOf("minimal", "elegant", "gallery", "cinematic")
-        private val MEDIA_PATH = Regex("^/(media|tv|control|pair-qr|ambient)/([A-Za-z0-9_-]{12})$")
+        private val MEDIA_PATH = Regex("^/(media|tv|control|pair-qr|ambient)/([A-Za-z0-9_-]{43})$")
     }
 }
 
