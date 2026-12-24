@@ -11,6 +11,7 @@ import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Date
+import java.util.UUID
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -28,37 +29,38 @@ internal data class GroupQueueServerTls(
 internal object GroupQueueTls {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS_PREFIX = "purecast.group."
+    private const val CERTIFICATE_VALIDITY_MS = 365L * 24L * 60L * 60L * 1_000L
 
-    fun newKeyAlias(): String = KEY_ALIAS_PREFIX + java.util.UUID.randomUUID().toString()
+    fun newKeyAlias(): String = KEY_ALIAS_PREFIX + UUID.randomUUID().toString()
 
     fun createServer(
         context: Context,
         keyAlias: String,
         address: InetSocketAddress
     ): GroupQueueServerTls {
-        val now = System.currentTimeMillis()
-        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        if (keyStore.containsAlias(keyAlias)) keyStore.deleteEntry(keyAlias)
+        try {
+            val now = System.currentTimeMillis()
+            val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            if (keyStore.containsAlias(keyAlias)) keyStore.deleteEntry(keyAlias)
 
-        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, KEYSTORE_PROVIDER)
-        generator.initialize(
-            KeyGenParameterSpec.Builder(
-                keyAlias,
-                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+            val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, KEYSTORE_PROVIDER)
+            generator.initialize(
+                KeyGenParameterSpec.Builder(
+                    keyAlias,
+                    KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+                )
+                    .setKeySize(2048)
+                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
+                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
+                    .setCertificateSubject(X500Principal("CN=PureCast Shared Queue"))
+                    .setCertificateSerialNumber(BigInteger.valueOf(now.coerceAtLeast(1L)))
+                    .setCertificateNotBefore(Date(now - 60_000L))
+                    .setCertificateNotAfter(Date(now + CERTIFICATE_VALIDITY_MS))
+                    .setUserAuthenticationRequired(false)
+                    .build()
             )
-                .setKeySize(2048)
-                .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
-                .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
-                .setCertificateSubject(X500Principal("CN=PureCast Shared Queue"))
-                .setCertificateSerialNumber(BigInteger.valueOf(now.coerceAtLeast(1L)))
-                .setCertificateNotBefore(Date(now - 60_000L))
-                .setCertificateNotAfter(Date(now + CERTIFICATE_VALIDITY_MS))
-                .setUserAuthenticationRequired(false)
-                .build()
-        )
-        generator.generateKeyPair()
+            generator.generateKeyPair()
 
-        return try {
             keyStore.load(null)
             val certificate = keyStore.getCertificate(keyAlias) as? X509Certificate
                 ?: throw IllegalStateException("Android nevytvořil TLS certifikát pro sdílenou frontu.")
@@ -80,7 +82,7 @@ internal object GroupQueueTls {
             socket.enabledProtocols = allowedProtocols.toTypedArray()
             socket.reuseAddress = true
             socket.bind(address)
-            GroupQueueServerTls(socket, CertificateFingerprint.of(certificate))
+            return GroupQueueServerTls(socket, CertificateFingerprint.of(certificate))
         } catch (error: Exception) {
             deleteKey(context, keyAlias)
             throw error
@@ -136,6 +138,4 @@ internal object GroupQueueTls {
 
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
-
-    private const val CERTIFICATE_VALIDITY_MS = 365L * 24L * 60L * 60L * 1_000L
 }
