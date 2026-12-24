@@ -6,10 +6,10 @@ import org.junit.Test
 
 class MediaTokenGeneratorTest {
     @Test
-    fun generatesTwelveCharacterUrlSafeToken() {
+    fun generates256BitUrlSafeToken() {
         val token = MediaTokenGenerator.create()
-        assertEquals(12, token.length)
-        assertTrue(token.matches(Regex("[A-Za-z0-9_-]{12}")))
+        assertEquals(43, token.length)
+        assertTrue(token.matches(Regex("[A-Za-z0-9_-]{43}")))
     }
 
     @Test
