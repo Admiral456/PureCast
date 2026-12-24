@@ -93,6 +93,8 @@ import com.admiral456.purecast.dlna.DlnaDiscovery
 import com.admiral456.purecast.dlna.DlnaTransportInfo
 import com.admiral456.purecast.dlna.DlnaPositionInfo
 import com.admiral456.purecast.dlna.UpnpTime
+import com.admiral456.purecast.webos.WebOsController
+import com.admiral456.purecast.webos.WebOsTv
 import com.admiral456.purecast.media.MediaFile
 import com.admiral456.purecast.media.MediaImportPolicy
 import com.admiral456.purecast.media.MediaGalleryTile
@@ -227,9 +229,12 @@ private fun PureCastScreen(
     var selectedTab by remember { mutableStateOf(if (initialPairing == null) PureCastTab.GALLERY else PureCastTab.PLAYBACK) }
     val discovery = remember { DlnaDiscovery(appContext) }
     val controller = remember { DlnaController(appContext) }
+    val webOsController = remember { WebOsController(appContext) }
     val senderInfo = remember { SenderDeviceInfo.current() }
 
     var devices by remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
+    var webOsDevices by remember { mutableStateOf<List<WebOsTv>>(emptyList()) }
+    var selectedWebOsHost by remember { mutableStateOf<String?>(null) }
     val savedTvStore = remember { SavedTvStore(appContext) }
     var savedTvs by remember { mutableStateOf(savedTvStore.load()) }
     var selectedDeviceId by remember { mutableStateOf<String?>(null) }
@@ -296,6 +301,7 @@ private fun PureCastScreen(
     }
 
     val activeDevice = devices.firstOrNull { it.id == selectedDeviceId }
+    val selectedWebOsDevice = webOsDevices.firstOrNull { it.host == selectedWebOsHost }
     DisposableEffect(groupServer) {
         onDispose { groupServer?.close() }
     }
@@ -837,12 +843,27 @@ private fun PureCastScreen(
                 transportInfo = null
                 positionInfo = null
                 selectedTab = PureCastTab.PLAYBACK
-                status = "Automatická prezentace je připravena. Otevři zobrazený odkaz v prohlížeči televize."
+                val targetTv = selectedWebOsDevice
+                if (targetTv != null) {
+                    status = if (webOsController.isPaired(targetTv)) {
+                        "Otevírám Ambient Mode na ${targetTv.displayName}…"
+                    } else {
+                        "Na televizi potvrď první připojení PureCastu…"
+                    }
+                    webOsController.openBrowser(targetTv, url)
+                    status = "Ambient Mode byl otevřen na ${targetTv.displayName}."
+                } else {
+                    status = "Automatická prezentace je připravena. Otevři zobrazený odkaz v prohlížeči televize."
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 isError = true
-                status = error.message ?: "Ambient prezentaci pro televizní prohlížeč se nepodařilo připravit."
+                status = if (selectedWebOsDevice != null && browserUrl != null) {
+                    "Automatické otevření LG televize selhalo: ${error.message ?: "neznámá chyba"} Odkaz prezentace zůstává připravený pro ruční otevření."
+                } else {
+                    error.message ?: "Ambient prezentaci pro televizní prohlížeč se nepodařilo připravit."
+                }
             } finally {
                 busyLabel = null
             }
@@ -922,7 +943,8 @@ private fun PureCastScreen(
                 val streamUrl = withContext(Dispatchers.IO) {
                     PureCastRuntime.getMediaServer(appContext).publish(file)
                 }
-                browserUrl = PureCastRuntime.getMediaServer(appContext).browserPlayerUrl(streamUrl)
+                val playerUrl = PureCastRuntime.getMediaServer(appContext).browserPlayerUrl(streamUrl)
+                browserUrl = playerUrl
                 browserPairingInput = ""
                 browserPairingError = null
                 browserPaired = false
@@ -932,10 +954,25 @@ private fun PureCastScreen(
                 playingSharedEntryId = null
                 transportInfo = null
                 positionInfo = null
-                status = "Odkaz pro TV prohlížeč je připraven. Otevři jej přímo na televizi."
+                val targetTv = selectedWebOsDevice
+                if (targetTv != null) {
+                    status = if (webOsController.isPaired(targetTv)) {
+                        "Otevírám PureCast na ${targetTv.displayName}…"
+                    } else {
+                        "Na televizi potvrď první připojení PureCastu…"
+                    }
+                    webOsController.openBrowser(targetTv, playerUrl)
+                    status = "PureCast byl otevřen na ${targetTv.displayName}. Média se přehrávají v původní kvalitě."
+                } else {
+                    status = "Odkaz pro TV prohlížeč je připraven. Otevři jej přímo na televizi."
+                }
             } catch (error: Exception) {
                 isError = true
-                status = error.message ?: "Odkaz pro televizi se nepodařilo připravit."
+                status = if (selectedWebOsDevice != null && browserUrl != null) {
+                    "Automatické otevření LG televize selhalo: ${error.message ?: "neznámá chyba"} Odkaz zůstává připravený pro ruční otevření."
+                } else {
+                    error.message ?: "Odkaz pro televizi se nepodařilo připravit."
+                }
             } finally {
                 busyLabel = null
             }
@@ -1435,7 +1472,7 @@ private fun PureCastScreen(
         }
 
         if (selectedTab == PureCastTab.TELEVISION) item {
-            SectionTitle("Televize", "Vyhledej DLNA přehrávače v domácí síti.")
+            SectionTitle("Televize", "Vyhledej DLNA přehrávače i LG webOS televize v domácí Wi-Fi síti.")
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -1447,21 +1484,30 @@ private fun PureCastScreen(
                             scope.launch {
                                 isScanning = true
                                 isError = false
-                                status = "Prohledávám síť přes UPnP / SSDP…"
+                                status = "Prohledávám síť: DLNA a LG webOS…"
                                 try {
                                     val found = discovery.discover()
+                                    val foundWebOs = webOsController.discover()
                                     savedTvs = SavedTvLogic.refreshProfiles(savedTvs, found)
                                     savedTvStore.save(savedTvs)
                                     devices = found
+                                    webOsDevices = foundWebOs
+                                    if (selectedWebOsHost !in foundWebOs.map { it.host }) {
+                                        selectedWebOsHost = foundWebOs.firstOrNull()?.host
+                                    }
                                     selectedDeviceId = SavedTvLogic.preferredDeviceId(
                                         selectedDeviceId,
                                         found,
                                         savedTvs
                                     )
-                                    status = if (found.isEmpty()) {
-                                        "Nenalezen žádný ovladatelný DLNA přehrávač. Zkus režim prohlížeče televize níže."
-                                    } else {
-                                        "Nalezeno ${found.size} kompatibilních přehrávačů."
+                                    status = when {
+                                        found.isEmpty() && foundWebOs.isEmpty() ->
+                                            "Nenalezen žádný kompatibilní televizor. Zkontroluj stejnou Wi-Fi a povolení vyhledávání zařízení v routeru."
+                                        found.isNotEmpty() && foundWebOs.isNotEmpty() ->
+                                            "Nalezeno ${found.size} DLNA přehrávačů a ${foundWebOs.size} LG webOS televizorů."
+                                        foundWebOs.isNotEmpty() ->
+                                            "Nalezeno ${foundWebOs.size} LG webOS televizorů. PureCast jim může přehrávač otevřít automaticky."
+                                        else -> "Nalezeno ${found.size} kompatibilních DLNA přehrávačů."
                                     }
                                 } catch (error: Exception) {
                                     isError = true
@@ -1489,6 +1535,45 @@ private fun PureCastScreen(
                     }
 
                     StatusMessage(text = status, error = isError)
+                    if (webOsDevices.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("LG webOS televizory", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Po výběru PureCast otevře přehrávač na televizi automaticky. Při prvním přehrání potvrď žádost o připojení na obrazovce TV.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            webOsDevices.forEach { tv ->
+                                val selected = selectedWebOsHost == tv.host
+                                val paired = webOsController.isPaired(tv)
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(tv.displayName, fontWeight = FontWeight.SemiBold)
+                                            Text(tv.host, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(
+                                                if (paired) "Spárováno · příště bez potvrzování" else "Při prvním přehrání bude potřeba potvrzení na TV",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                        }
+                                        if (selected) StatusTag("Vybráno", MaterialTheme.colorScheme.primary)
+                                        else TextButton(onClick = { selectedWebOsHost = tv.host }) { Text("Vybrat") }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (savedTvs.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(

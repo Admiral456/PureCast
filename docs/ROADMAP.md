@@ -1,5 +1,11 @@
 # PureCast roadmap
 
+## 0.29.0 — LG webOS one-tap playback
+- Discover LG webOS TVs through the dedicated SSDP service target.
+- Pair the phone with the TV once, then reuse the local client key.
+- Launch the TV browser with the generated PureCast media or Ambient Mode URL.
+- Keep manual browser opening as a fallback and preserve Direct Play.
+
 ## 0.28.0 — Mixed photo and video Ambient presentations
 - Allow Ambient Mode to include photos only, videos only, or a mixed playlist.
 - Advance photos using the configured interval and advance videos only when the TV reports completion or the browser video element fires `ended`.
