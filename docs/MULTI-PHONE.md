@@ -15,7 +15,7 @@ PureCast používá jeden Android APK pro telefony Samsung, Xiaomi, Redmi i dal�
 
 ## Jak funguje přenos
 
-Média se nekopírují na hostitelský telefon. Odesílající telefon vystaví přes svůj lokální HTTP server pouze konkrétní vybraný soubor. Sdílená fronta předá hostiteli jeho název, MIME typ a časově omezenou URL. Hostitel pak pošle tuto URL přímo do DLNA televize.
+Média se nekopírují na hostitelský telefon. Odesílající telefon vystaví přes svůj lokální HTTP server pouze konkrétní vybraný soubor. Každý odkaz na médium používá nepředvídatelný 256bitový náhodný token. Sdílená fronta předá hostiteli jeho název, MIME typ a časově omezenou URL. Hostitel pak pošle tuto URL přímo do DLNA televize.
 
 Originální data zůstávají v odesílajícím telefonu. PureCast je nepřevádí ani nekomprimuje. Televize musí sama podporovat konkrétní kontejner, kodek, rozlišení, FPS a HDR formát.
 
@@ -27,7 +27,7 @@ Originální data zůstávají v odesílajícím telefonu. PureCast je nepřevá
 - Telefon, který přidal médium, musí zůstat dostupný, dokud se jeho položka přehrává. Force-stop, ukončení procesu nebo změna sítě může odkaz přerušit.
 - Odkazy na média mají platnost šest hodin. Po vypršení je potřeba položku z telefonu znovu přidat.
 - Skupina i fronta jsou pouze v paměti. Po ukončení hostitelské aplikace se relace neobnoví.
-- Síťové řízení používá HTTP bez TLS. Připojuj pouze telefony, kterým důvěřuješ, a používej jen soukromou domácí síť.
+- Síťové řízení i přenos médií zatím používají HTTP bez TLS. 256bitový token ztěžuje uhodnutí odkazu, ale nešifruje komunikaci a nechrání před odposlechem v místní síti. Připojuj pouze důvěryhodná zařízení a používej soukromou síť.
 - Sdílené přehrávání zatím ovládá hostitel přes DLNA. Prohlížeč televize nemá dálkové ovládání sdílené fronty.
 - Párování QR kódem zatím není implementováno; adresa a kód se předávají ručně.
 - Při explicitním odpojení účastníka hostitel zneplatní jeho token a odebere jeho položky z fronty.
