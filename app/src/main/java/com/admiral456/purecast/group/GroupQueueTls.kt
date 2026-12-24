@@ -57,7 +57,10 @@ internal object GroupQueueTls {
                 )
                     .setKeySize(2048)
                     .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
+                    .setSignaturePaddings(
+                        KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,
+                        KeyProperties.SIGNATURE_PADDING_RSA_PSS
+                    )
                     .setCertificateSubject(X500Principal("CN=PureCast Shared Queue"))
                     .setCertificateSerialNumber(BigInteger.valueOf(now.coerceAtLeast(1L)))
                     .setCertificateNotBefore(Date(now - 60_000L))
@@ -86,6 +89,14 @@ internal object GroupQueueTls {
                 throw IllegalStateException("Zařízení nepodporuje TLS 1.2 nebo novější.")
             }
             socket.enabledProtocols = allowedProtocols.toTypedArray()
+            val forwardSecretSuites = socket.supportedCipherSuites.filter {
+                it.startsWith("TLS_ECDHE_RSA_WITH_") || it.startsWith("TLS_AES_")
+            }
+            if (forwardSecretSuites.isEmpty()) {
+                socket.close()
+                throw IllegalStateException("Zařízení nemá dostupnou bezpečnou TLS šifrovací sadu.")
+            }
+            socket.enabledCipherSuites = forwardSecretSuites.toTypedArray()
             socket.reuseAddress = true
             socket.bind(address)
             return GroupQueueServerTls(socket, CertificateFingerprint.of(certificate))
