@@ -450,7 +450,7 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         private const val MAX_PARTICIPANTS = 16
         private const val MAX_URL_LENGTH = 2_048
         private val IPV4_PATTERN = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
-        private val MEDIA_PATH_PATTERN = Regex("^/media/[A-Za-z0-9_-]{12}$")
+        private val MEDIA_PATH_PATTERN = Regex("^/media/[A-Za-z0-9_-]{43}$")
         private val random = SecureRandom()
         private const val INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
