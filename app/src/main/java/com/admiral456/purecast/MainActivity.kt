@@ -1923,7 +1923,7 @@ private fun PureCastScreen(
                         StatusMessage(it, true)
                     }
                     Text(
-                        "Poznámka: oba telefony i televize musí být ve stejné neizolované Wi-Fi síti. Hostitelská aplikace musí zůstat spuštěná. Přenos je pouze v místní síti a nepoužívá šifrování TLS.",
+                        "Poznámka: oba telefony i televize musí být ve stejné neizolované Wi-Fi síti. Hostitelská aplikace musí zůstat spuštěná. Ovládání sdílené fronty mezi telefony je šifrováno TLS 1.2/1.3 a ověřuje certifikát hostitele pomocí SHA-256 otisku. Samotné streamování médií v místní síti používá přístupové tokeny přes HTTP.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2210,6 +2210,8 @@ private fun PureCastScreen(
                     )
                 }
             }
+        }
+
         if (selectedTab == PureCastTab.SETTINGS) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -2251,7 +2253,6 @@ private fun PureCastScreen(
                     }
                 }
             }
-        }
         }
         }
     }
