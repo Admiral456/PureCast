@@ -2179,7 +2179,7 @@ private fun PureCastScreen(
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("Adresa hostitele") },
-                            placeholder = { Text("192.168.1.20:49152") }
+                            placeholder = { Text("https://192.168.1.20:49152") }
                         )
                         OutlinedTextField(
                             value = groupCodeInput,
