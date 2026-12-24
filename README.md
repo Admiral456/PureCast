@@ -58,7 +58,7 @@ PureCast does not transcode, recompress, resize, or change the selected media. I
 - Unit tests for HTTP range handling, resilient exact/unknown-length media stream copying (including zero and short reads), synthetic sustained transfers of 64 MiB and four parallel 16 MiB streams, rolling transfer-rate windows and connection metrics, strict shared-queue HTTP framing and body limits, bounded network response reads, invite-code rate limiting and expiry, UPnP time values, DLNA MIME profiles and sender/receiver brand classification.
 - GitHub Actions CI builds and verifies debug, R8-optimized and unminified release variants internally.
 - CI checks that DLNA commands, local media routes and shared-queue API endpoints survive release packaging.
-- CI publishes one standalone `PureCast.apk` artifact for test builds.
+- CI publishes one standalone `PureCast.apk` under the explicitly test-only artifact `PureCast-Test-Android`; it uses an ephemeral debug signature and must not be used as a stable update package.
 - Tag-based releases use a permanent Android signing key stored only in GitHub Actions secrets, run the full test/build checks, and publish `PureCast.apk`, its SHA-256 checksum and `PureCast-update.json` to GitHub Releases.
 - The app checks GitHub Releases on startup and exposes a manual update check in the Connect screen. It downloads updates into private app storage, verifies SHA-256, package id, version and signing certificate, then hands the APK to Android's installer. The user confirms each installation.
 
@@ -105,7 +105,7 @@ Branch CI creates test APKs signed with the runner's debug key; they are not sta
 
 ## Download
 
-Test builds are available from [GitHub Actions artifacts](https://github.com/Admiral456/PureCast/actions). Stable user releases are published on [GitHub Releases](https://github.com/Admiral456/PureCast/releases) and can be installed from the in-app update card. No companion APK, data package or separate TV receiver is required.
+Test builds are available from [GitHub Actions artifacts](https://github.com/Admiral456/PureCast/actions) under `PureCast-Test-Android`. Stable user releases are published on [GitHub Releases](https://github.com/Admiral456/PureCast/releases) and can be installed from the in-app update card. No companion APK, data package or separate TV receiver is required.
 
 ## Why the optimized APK is small
 
