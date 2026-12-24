@@ -971,6 +971,9 @@ class LocalMediaServer(private val context: Context) : Closeable {
     }
 
     private fun findLocalIpv4(): Inet4Address? {
+        // Use the same preferred LAN interface as the shared-queue host so that
+        // participant-bound media URLs match the source IP seen by the queue.
+        WifiNetworkResolver.localLanIpv4(context)?.let { return it }
         WifiNetworkResolver.activeWifiIpv4(context)?.let { return it }
         val candidates = mutableListOf<Pair<Int, Inet4Address>>()
         val interfaces = NetworkInterface.getNetworkInterfaces()
