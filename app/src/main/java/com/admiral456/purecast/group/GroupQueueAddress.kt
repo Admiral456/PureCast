@@ -9,16 +9,16 @@ object GroupQueueAddress {
 
     fun normalize(value: String): String {
         val raw = value.trim().removeSuffix("/")
-        val candidate = if (raw.contains("://")) raw else "http://$raw"
+        val candidate = if (raw.contains("://")) raw else "https://$raw"
         val uri = try {
             URI(candidate)
         } catch (_: Exception) {
             throw IllegalArgumentException("Zadej adresu hostitele ve formátu 192.168.1.20:port.")
         }
-        if (uri.scheme != "http" || uri.userInfo != null || (uri.path.isNotEmpty() && uri.path != "/") ||
+        if (uri.scheme != "https" || uri.userInfo != null || (uri.path.isNotEmpty() && uri.path != "/") ||
             uri.query != null || uri.fragment != null || uri.port !in 1..65535
         ) {
-            throw IllegalArgumentException("Adresa hostitele není platná. Použij HTTP adresu v místní Wi-Fi síti.")
+            throw IllegalArgumentException("Adresa hostitele není platná. Použij HTTPS adresu v místní Wi-Fi síti.")
         }
         val host = uri.host ?: throw IllegalArgumentException("V adrese chybí IPv4 adresa hostitele.")
         if (!ipv4Pattern.matches(host)) {
@@ -30,6 +30,6 @@ object GroupQueueAddress {
         ) {
             throw IllegalArgumentException("Hostitel musí být dostupný přes soukromou IPv4 adresu Wi-Fi.")
         }
-        return "http://$host:" + uri.port
+        return "https://$host:" + uri.port
     }
 }
