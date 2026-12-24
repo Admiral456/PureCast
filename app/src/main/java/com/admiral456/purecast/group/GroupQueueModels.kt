@@ -31,7 +31,8 @@ data class GroupQueueCredentials(
     val participantId: String,
     val displayName: String,
     val isHost: Boolean,
-    val inviteCode: String? = null
+    val inviteCode: String? = null,
+    val certificateFingerprint: String
 )
 
 data class GroupQueueJoinResult(
