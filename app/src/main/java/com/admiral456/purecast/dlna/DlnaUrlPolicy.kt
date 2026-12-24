@@ -21,7 +21,16 @@ internal object DlnaUrlPolicy {
     fun isSameDeviceUrl(deviceLocation: String, candidate: String): Boolean {
         val device = parseHttpUri(deviceLocation) ?: return false
         val target = parseHttpUri(candidate) ?: return false
-        return device.host.equals(target.host, ignoreCase = true)
+        val deviceHost = device.host ?: return false
+        if (!deviceHost.matches(Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$"))) return false
+        val address = try {
+            InetAddress.getByName(deviceHost)
+        } catch (_: Exception) {
+            return false
+        }
+        return address is Inet4Address && isLocalAddress(address) &&
+            device.scheme.equals(target.scheme, ignoreCase = true) &&
+            device.host.equals(target.host, ignoreCase = true)
     }
 
     private fun parseHttpUri(value: String): URI? = try {
