@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.0
+- Added LG webOS television discovery over SSDP.
+- Added one-time webOS pairing with a locally stored client key.
+- Opened the PureCast browser player and Ambient Mode on a selected LG webOS TV directly from the phone.
+- Kept the manual TV-browser URL as a fallback and preserved original media streams.
+
 ## 0.28.0
 - Expanded Ambient Mode to photos, videos or a mixed playlist.
 - Photos advance on the selected timer; videos play until completion before the next item starts.
