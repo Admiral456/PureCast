@@ -4,16 +4,12 @@ import android.content.Context
 import com.admiral456.purecast.network.WifiNetworkResolver
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
-import java.io.IOException
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URI
 import java.security.SecureRandom
+import javax.net.ssl.SSLSocket
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
@@ -29,6 +25,7 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
     private val inviteCode = createInviteCode()
     private val hostId = UUID.randomUUID().toString()
     private val hostToken = createSecret()
+    private val tlsKeyAlias = GroupQueueTls.newKeyAlias()
     private val lock = Any()
     private val participants = linkedMapOf<String, GroupQueueParticipant>()
     private val tokens = ConcurrentHashMap<String, String>()
@@ -48,11 +45,15 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
     )
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var baseUrl: String? = null
+    @Volatile private var certificateFingerprint: String? = null
     @Volatile private var revision = 0L
     @Volatile private var currentEntryId: String? = null
 
     init {
-        participants[hostId] = GroupQueueParticipant(hostId, cleanName(hostDisplayName), true)
+        participants[hostId] = GroupQueueParticipant(
+            hostId, cleanName(hostDisplayName), true,
+            WifiNetworkResolver.localLanIpv4(appContext)?.hostAddress
+        )
         tokens[hostToken] = hostId
     }
 
@@ -62,13 +63,20 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
     @Synchronized
     fun start(): GroupQueueCredentials {
         if (serverSocket?.isClosed == false) return hostCredentials()
-        val ip = WifiNetworkResolver.activeWifiIpv4(appContext)
-            ?: throw IllegalStateException("Telefon není připojený k použitelné Wi-Fi IPv4 síti.")
-        val socket = ServerSocket()
-        socket.reuseAddress = true
-        socket.bind(InetSocketAddress(ip, 0))
+        val ip = WifiNetworkResolver.localLanIpv4(appContext)
+            ?: throw IllegalStateException("Telefon není připojený k použitelné místní Wi-Fi, hotspot nebo Ethernet IPv4 síti.")
+        synchronized(lock) {
+            participants[hostId]?.let { participants[hostId] = it.copy(mediaHostAddress = ip.hostAddress) }
+        }
+        val tlsServer = GroupQueueTls.createServer(
+            appContext,
+            tlsKeyAlias,
+            InetSocketAddress(ip, 0)
+        )
+        val socket = tlsServer.socket
         serverSocket = socket
-        baseUrl = "http://${ip.hostAddress}:${socket.localPort}"
+        certificateFingerprint = tlsServer.fingerprint
+        baseUrl = "https://${ip.hostAddress}:${socket.localPort}"
         Thread({
             while (!socket.isClosed) {
                 try {
@@ -108,7 +116,9 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         participantId = hostId,
         displayName = participants[hostId]?.displayName ?: "Hostitel",
         isHost = true,
-        inviteCode = inviteCode
+        inviteCode = inviteCode,
+        certificateFingerprint = certificateFingerprint
+            ?: throw IllegalStateException("TLS certifikát sdílené fronty není připravený.")
     )
 
     fun snapshot(): GroupQueueSnapshot = synchronized(lock) {
@@ -123,14 +133,17 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         val remote: String
     )
 
-    private class TooLarge : IOException()
-
     private fun handleClient(socket: Socket) {
         socket.use { client ->
             client.soTimeout = 8_000
+            try {
+                (client as? SSLSocket)?.startHandshake()
+            } catch (_: Exception) {
+                return
+            }
             val request = try {
                 readRequest(client)
-            } catch (_: TooLarge) {
+            } catch (_: GroupQueueRequestParser.TooLarge) {
                 respond(client, 413, error("Požadavek je příliš velký."))
                 return
             } catch (_: Exception) {
@@ -146,43 +159,13 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
     }
 
     private fun readRequest(socket: Socket): Request? {
-        val input = socket.getInputStream()
-        val bytes = ByteArrayOutputStream()
-        val end = byteArrayOf(13, 10, 13, 10)
-        var matched = 0
-        while (bytes.size() < MAX_HEADER_BYTES) {
-            val value = input.read()
-            if (value < 0) return null
-            bytes.write(value)
-            matched = when {
-                value == end[matched].toInt() -> matched + 1
-                value == 13 -> 1
-                else -> 0
-            }
-            if (matched == 4) break
-        }
-        if (matched != 4) throw TooLarge()
-
-        val lines = String(bytes.toByteArray(), Charsets.ISO_8859_1).split("\r\n")
-        val parts = lines.firstOrNull()?.split(' ') ?: throw IOException("Missing request line")
-        val method = parts.getOrNull(0)?.uppercase().orEmpty()
-        val path = parts.getOrNull(1)?.substringBefore('?').orEmpty()
-        if (method !in setOf("GET", "POST") || path.isBlank()) throw IOException("Bad request")
-        val headers = linkedMapOf<String, String>()
-        lines.drop(1).forEach { line ->
-            val colon = line.indexOf(':')
-            if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
-        }
-        val length = headers["content-length"]?.toIntOrNull() ?: 0
-        if (length !in 0..MAX_BODY_BYTES) throw TooLarge()
-        val body = ByteArray(length)
-        var offset = 0
-        while (offset < length) {
-            val count = input.read(body, offset, length - offset)
-            if (count < 0) throw IOException("Incomplete body")
-            offset += count
-        }
-        return Request(method, path, headers, String(body, Charsets.UTF_8), socket.inetAddress.hostAddress ?: "unknown")
+        val parsed = GroupQueueRequestParser.read(
+            input = socket.getInputStream(),
+            remote = socket.inetAddress.hostAddress ?: "unknown",
+            maxHeaderBytes = MAX_HEADER_BYTES,
+            maxBodyBytes = MAX_BODY_BYTES
+        ) ?: return null
+        return Request(parsed.method, parsed.path, parsed.headers, parsed.body, parsed.remote)
     }
 
     private fun route(socket: Socket, request: Request) {
@@ -202,6 +185,8 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
                 respond(socket, 200, snapshotJson(snapshot()))
             request.method == "POST" && request.path == "/v1/leave" ->
                 leave(socket, participantId, token)
+            request.method == "POST" && request.path == "/v1/participants/remove" ->
+                removeParticipant(socket, request, participantId)
             request.method == "POST" && request.path == "/v1/queue/add" ->
                 add(socket, request, participantId)
             request.method == "POST" && request.path == "/v1/queue/remove" ->
@@ -233,7 +218,7 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
                 respond(socket, 409, error("Skupina už dosáhla limitu $MAX_PARTICIPANTS telefonů."))
                 return
             }
-            participants[id] = GroupQueueParticipant(id, name, false)
+            participants[id] = GroupQueueParticipant(id, name, false, request.remote)
             tokens[token] = id
             revision++
         }
@@ -263,31 +248,74 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         respond(socket, 200, JSONObject().put("left", true))
     }
 
+    private fun removeParticipant(socket: Socket, request: Request, actorParticipantId: String) {
+        if (!isHost(actorParticipantId)) {
+            respond(socket, 403, error("Účastníky může ze skupiny odebírat pouze hostitel."))
+            return
+        }
+        val targetId = JSONObject(request.body).optString("participantId").trim()
+        if (targetId.isBlank()) {
+            respond(socket, 400, error("Není vybraný účastník k odebrání."))
+            return
+        }
+        synchronized(lock) {
+            val target = participants[targetId]
+            if (target == null) {
+                respond(socket, 404, error("Tento telefon už ve skupině není."))
+                return
+            }
+            if (target.isHost) {
+                respond(socket, 403, error("Hostitele nelze odebrat ze své vlastní skupiny."))
+                return
+            }
+            participants.remove(targetId)
+            val revokedTokens = tokens.entries
+                .filter { it.value == targetId }
+                .map { it.key }
+            revokedTokens.forEach { revokedToken -> tokens.remove(revokedToken) }
+            val removedEntries = GroupQueueLogic.entriesFromParticipant(entries, targetId)
+            entries.removeAll { it.senderParticipantId == targetId }
+            currentEntryId = GroupQueueLogic.currentEntryAfterParticipantRemoval(
+                currentEntryId,
+                removedEntries
+            )
+            revision++
+        }
+        respond(socket, 200, snapshotJson(snapshot()))
+    }
+
     private fun add(socket: Socket, request: Request, participantId: String) {
         val json = JSONObject(request.body)
         val title = json.optString("title").trim().take(180)
         val mime = json.optString("mimeType").trim().take(120)
         val url = json.optString("mediaUrl").trim()
         val size = if (json.isNull("sizeBytes")) null else json.optLong("sizeBytes", -1L)
-        if (title.isBlank() || mime.isBlank() || !validMediaUrl(url) || (size != null && size < 0L)) {
-            respond(socket, 400, error("Položka nemá platný název, MIME typ nebo odkaz do místní sítě."))
+        if (title.isBlank() || mime.isBlank() || (size != null && size < 0L)) {
+            respond(socket, 400, error("Položka nemá platný název, MIME typ nebo velikost."))
             return
         }
-        val sender = synchronized(lock) { participants[participantId] }
-        if (sender == null) {
-            respond(socket, 401, error("Účastník už není součástí skupiny."))
-            return
-        }
-        val entry = GroupQueueEntry(
-            UUID.randomUUID().toString(), title, mime, url, size,
-            participantId, sender.displayName, System.currentTimeMillis()
-        )
         synchronized(lock) {
+            // Bind every media URL to the source IP observed during the TLS join handshake.
+            // This prevents a participant from making the host's TV contact another LAN device.
+            val sender = participants[participantId]
+            if (sender == null) {
+                respond(socket, 401, error("Účastník už není součástí skupiny."))
+                return
+            }
+            if (!GroupQueueMediaUrlPolicy.isValid(url, sender.mediaHostAddress)) {
+                respond(socket, 400, error("Odkaz na médium musí patřit telefonu, který položku sdílí."))
+                return
+            }
             if (entries.size >= MAX_ENTRIES) {
                 respond(socket, 409, error("Sdílená fronta může obsahovat nejvýše $MAX_ENTRIES položek."))
                 return
             }
-            entries.add(entry)
+            entries.add(
+                GroupQueueEntry(
+                    UUID.randomUUID().toString(), title, mime, url, size,
+                    participantId, sender.displayName, System.currentTimeMillis()
+                )
+            )
             revision++
         }
         respond(socket, 200, snapshotJson(snapshot()))
@@ -355,23 +383,6 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
 
     private fun recordFailure(remote: String) = joinLimiter.recordFailure(remote)
 
-    private fun validMediaUrl(value: String): Boolean {
-        if (value.length !in 1..MAX_URL_LENGTH) return false
-        return try {
-            val uri = URI(value)
-            if (uri.scheme != "http" || uri.userInfo != null || uri.port !in 1..65535 ||
-                uri.query != null || uri.fragment != null ||
-                !MEDIA_PATH_PATTERN.matches(uri.path.orEmpty())
-            ) return false
-            val host = uri.host ?: return false
-            if (!IPV4_PATTERN.matches(host)) return false
-            val address = InetAddress.getByName(host)
-            address is Inet4Address && address.isSiteLocalAddress &&
-                !address.isLoopbackAddress && !address.isLinkLocalAddress && !address.isAnyLocalAddress
-        } catch (_: Exception) {
-            false
-        }
-    }
 
     private fun cleanName(value: String) =
         value.trim().replace(Regex("[\\r\\n\\t]"), " ").take(40).ifBlank { "Telefon" }
@@ -425,6 +436,8 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         clientSockets.clear()
         executor.shutdownNow()
         tokens.clear()
+        GroupQueueTls.deleteKey(appContext, tlsKeyAlias)
+        certificateFingerprint = null
         synchronized(lock) {
             entries.clear()
             participants.clear()
@@ -441,9 +454,6 @@ class GroupQueueServer(context: Context, hostDisplayName: String) : Closeable {
         private const val CLIENT_KEEP_ALIVE_SECONDS = 30L
         private const val MAX_ENTRIES = 100
         private const val MAX_PARTICIPANTS = 16
-        private const val MAX_URL_LENGTH = 2_048
-        private val IPV4_PATTERN = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
-        private val MEDIA_PATH_PATTERN = Regex("^/media/[A-Za-z0-9_-]{12}$")
         private val random = SecureRandom()
         private const val INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
