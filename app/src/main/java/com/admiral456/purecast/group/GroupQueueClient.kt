@@ -5,33 +5,59 @@ import com.admiral456.purecast.network.WifiNetworkResolver
 import com.admiral456.purecast.network.readTextLimited
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLException
 import java.net.URL
 
 object GroupQueueClient {
-    fun join(address: String, inviteCode: String, displayName: String, context: Context? = null): GroupQueueJoinResult {
+    fun join(
+        address: String,
+        inviteCode: String,
+        displayName: String,
+        certificateFingerprint: String,
+        context: Context? = null
+    ): GroupQueueJoinResult {
         val baseUrl = GroupQueueAddress.normalize(address)
+        val normalizedFingerprint = CertificateFingerprint.normalize(certificateFingerprint)
         val response = request(
             baseUrl, null, "POST", "/v1/join",
             JSONObject().put("code", inviteCode.trim().uppercase()).put("displayName", displayName.trim().take(40)),
-            context
+            context,
+            normalizedFingerprint
         )
         val credentials = GroupQueueCredentials(
             baseUrl = baseUrl,
             accessToken = response.getString("accessToken"),
             participantId = response.getString("participantId"),
             displayName = response.optString("displayName", displayName),
-            isHost = response.optBoolean("isHost", false)
+            isHost = response.optBoolean("isHost", false),
+            certificateFingerprint = normalizedFingerprint
         )
         return GroupQueueJoinResult(credentials, parseSnapshot(response.getJSONObject("snapshot")))
     }
 
     fun getState(credentials: GroupQueueCredentials, context: Context? = null) =
-        parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "GET", "/v1/state", null, context))
+        parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "GET", "/v1/state", null, context, credentials.certificateFingerprint))
 
     fun leave(credentials: GroupQueueCredentials, context: Context? = null) {
-        request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/leave", JSONObject(), context)
+        request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/leave", JSONObject(), context, credentials.certificateFingerprint)
     }
+
+    fun removeParticipant(
+        credentials: GroupQueueCredentials,
+        participantId: String,
+        context: Context? = null
+    ): GroupQueueSnapshot = parseSnapshot(
+        request(
+            credentials.baseUrl,
+            credentials.accessToken,
+            "POST",
+            "/v1/participants/remove",
+            JSONObject().put("participantId", participantId),
+            context,
+            credentials.certificateFingerprint
+        )
+    )
 
     fun add(
         credentials: GroupQueueCredentials,
@@ -46,18 +72,19 @@ object GroupQueueClient {
             .put("mimeType", mimeType.take(120))
             .put("mediaUrl", mediaUrl)
             .put("sizeBytes", sizeBytes ?: JSONObject.NULL)
-        return parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/add", payload, context))
+        return parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/add", payload, context, credentials.certificateFingerprint))
     }
 
     fun remove(credentials: GroupQueueCredentials, entryId: String, context: Context? = null) =
-        parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/remove", JSONObject().put("id", entryId), context))
+        parseSnapshot(request(credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/remove", JSONObject().put("id", entryId), context, credentials.certificateFingerprint))
 
     fun move(credentials: GroupQueueCredentials, fromIndex: Int, toIndex: Int, context: Context? = null) =
         parseSnapshot(
             request(
                 credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/move",
                 JSONObject().put("fromIndex", fromIndex).put("toIndex", toIndex),
-                context
+                context,
+                credentials.certificateFingerprint
             )
         )
 
@@ -66,7 +93,8 @@ object GroupQueueClient {
             request(
                 credentials.baseUrl, credentials.accessToken, "POST", "/v1/queue/current",
                 JSONObject().put("id", entryId ?: ""),
-                context
+                context,
+                credentials.certificateFingerprint
             )
         )
 
@@ -76,12 +104,23 @@ object GroupQueueClient {
         method: String,
         path: String,
         body: JSONObject?,
-        context: Context?
+        context: Context?,
+        certificateFingerprint: String
     ): JSONObject {
         val targetUrl = URL(baseUrl.trimEnd('/') + path)
-        val wifiNetwork = context?.let(WifiNetworkResolver::activeWifiNetwork)
-        val connection = (wifiNetwork?.openConnection(targetUrl)
-            ?: targetUrl.openConnection()) as HttpURLConnection
+        val destination = try {
+            java.net.InetAddress.getByName(targetUrl.host)
+        } catch (_: Exception) {
+            null
+        }
+        val targetNetwork = destination?.let { address ->
+            context?.let { WifiNetworkResolver.networkForAddress(it, address) }
+        }
+        val connection = (targetNetwork?.openConnection(targetUrl)
+            ?: targetUrl.openConnection()) as HttpsURLConnection
+        val normalizedFingerprint = CertificateFingerprint.normalize(certificateFingerprint)
+        connection.sslSocketFactory = GroupQueueTls.createClientSocketFactory(normalizedFingerprint)
+        connection.hostnameVerifier = GroupQueueTls.createHostnameVerifier(normalizedFingerprint)
         try {
             connection.connectTimeout = 5_000
             connection.readTimeout = 6_000
@@ -108,6 +147,11 @@ object GroupQueueClient {
                 )
             }
             return response
+        } catch (error: SSLException) {
+            throw IOException(
+                "Zabezpečené spojení s hostitelem selhalo. Ověř jeho dostupnost a SHA-256 otisk certifikátu.",
+                error
+            )
         } finally {
             connection.disconnect()
         }
