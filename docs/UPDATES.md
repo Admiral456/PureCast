@@ -38,6 +38,13 @@ Od verze 0.37.0 je připravené trvalé podepisování přes vlastní keystore. 
 
 2. Zadej bezpečné heslo keystore. Až se keytool zeptá na heslo privátního klíče, stiskni Enter, aby použil stejné heslo.
 
+Na Windows můžeš místo Bash skriptu použít PowerShell:
+
+```powershell
+keytool -genkeypair -v -keystore purecast-release.jks -storetype JKS -alias purecast-release -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=PureCast Android Release"
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("purecast-release.jks")) | Set-Content -NoNewline "purecast-release.jks.base64.txt"
+```
+
 3. Skript vytvoří:
    - `purecast-release.jks` — privátní podpisový klíč.
    - `purecast-release.jks.base64.txt` — Base64 obsah pro GitHub Secret.
