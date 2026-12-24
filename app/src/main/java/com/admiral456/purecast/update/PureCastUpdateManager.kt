@@ -267,24 +267,68 @@ object PureCastUpdateManager {
     }
 
     private fun openGithubAsset(url: String): HttpsURLConnection {
-        if (url == RELEASE_API) {
+        val isReleaseApi = url == RELEASE_API
+        if (isReleaseApi) {
             val apiUri = URI(url)
             if (apiUri.scheme != "https" || apiUri.host != "api.github.com" ||
-                apiUri.path != "/repos/Admiral456/PureCast/releases/latest"
+                apiUri.path != "/repos/Admiral456/PureCast/releases/latest" ||
+                apiUri.userInfo != null || apiUri.port !in -1..65535
             ) throw IOException("Neplatný zdroj aktualizačních metadat.")
         } else {
             requireReleaseAssetUrl(url)
         }
-        val connection = URL(url).openConnection() as? HttpsURLConnection
-            ?: throw IOException("Aktualizace musí být stažena přes HTTPS.")
-        connection.connectTimeout = 12_000
-        connection.readTimeout = 30_000
-        connection.instanceFollowRedirects = true
-        connection.setRequestProperty("User-Agent", "PureCast-Android-Updater")
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
-        connection.setRequestProperty("Cache-Control", "no-cache")
-        return connection
+
+        var current = URI(url)
+        repeat(MAX_REDIRECTS + 1) { redirectCount ->
+            val host = current.host?.lowercase().orEmpty()
+            val validHost = if (isReleaseApi) {
+                host == "api.github.com"
+            } else if (redirectCount == 0) {
+                host == "github.com" && current.path.startsWith("/Admiral456/PureCast/releases/download/")
+            } else {
+                isAllowedRedirectHost(host)
+            }
+            if (current.scheme != "https" || !validHost || current.userInfo != null ||
+                current.port !in -1..65535 || (current.port != -1 && current.port != 443)
+            ) throw IOException("Přesměrování aktualizace vede na nepovolený server.")
+
+            val connection = URL(current.toString()).openConnection() as? HttpsURLConnection
+                ?: throw IOException("Aktualizace musí být stažena přes HTTPS.")
+            connection.connectTimeout = 12_000
+            connection.readTimeout = 30_000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("User-Agent", "PureCast-Android-Updater")
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("Cache-Control", "no-cache")
+
+            val code = try {
+                connection.responseCode
+            } catch (error: Exception) {
+                connection.disconnect()
+                throw error
+            }
+            if (code !in REDIRECT_CODES) return connection
+
+            val location = connection.getHeaderField("Location")
+            connection.disconnect()
+            if (location.isNullOrBlank() || redirectCount >= MAX_REDIRECTS) {
+                throw IOException("Aktualizace obsahuje neplatné nebo příliš dlouhé přesměrování.")
+            }
+            current = try {
+                current.resolve(location)
+            } catch (error: Exception) {
+                throw IOException("Odkaz přesměrování aktualizace není platný.", error)
+            }
+            // The API endpoint must never redirect metadata requests to a third-party host.
+            if (isReleaseApi && current.host?.equals("api.github.com", true) != true) {
+                throw IOException("Zdroj aktualizačních metadat přesměroval na nepovolený server.")
+            }
+        }
+        throw IOException("Aktualizaci se nepodařilo bezpečně přesměrovat.")
     }
+
+    internal fun isAllowedRedirectHost(host: String): Boolean =
+        host.lowercase() in ALLOWED_ASSET_REDIRECT_HOSTS
 
     private fun requireReleaseAssetUrl(value: String) {
         val uri = try {
@@ -309,5 +353,12 @@ object PureCastUpdateManager {
     private fun ByteArray.toHex(): String =
         joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
+    private const val MAX_REDIRECTS = 5
+    private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+    private val ALLOWED_ASSET_REDIRECT_HOSTS = setOf(
+        "release-assets.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "github-production-release-asset-2e65be.s3.amazonaws.com"
+    )
     private val CHECKSUM_PATTERN = Regex("^([A-Fa-f0-9]{64})(?:\\s+.*)?$")
 }
