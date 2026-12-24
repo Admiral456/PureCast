@@ -38,7 +38,14 @@ object PureCastUpdateManager {
         packageName: String,
         installedVersionCode: Int
     ): PureCastUpdateInfo? {
-        val release = JSONObject(readHttpsText(RELEASE_API, MAX_METADATA_BYTES))
+        val releaseText = try {
+            readHttpsText(RELEASE_API, MAX_METADATA_BYTES)
+        } catch (error: IOException) {
+            // GitHub returns 404 when this repository has not published its first stable release yet.
+            if (error.message?.contains("HTTP 404") == true) return null
+            throw error
+        }
+        val release = JSONObject(releaseText)
         val assets = release.optJSONArray("assets")
             ?: throw IOException("GitHub release neobsahuje seznam souborů.")
 
