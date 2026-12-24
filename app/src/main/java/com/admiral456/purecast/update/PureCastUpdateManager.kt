@@ -65,7 +65,7 @@ object PureCastUpdateManager {
         if (versionCode <= 0 || versionName.isBlank()) {
             throw IOException("Aktualizační manifest neobsahuje platnou verzi.")
         }
-        if (versionCode <= installedVersionCode) return null
+        if (!isUpdateAvailable(versionCode, installedVersionCode)) return null
 
         val apkUrl = assetUrls[manifest.optString("apkAsset", APK_ASSET)]
             ?: throw IOException("Vydání neobsahuje instalační APK.")
@@ -101,8 +101,7 @@ object PureCastUpdateManager {
 
         try {
             val checksumText = readHttpsText(update.checksumUrl, 4_096L).trim()
-            val expectedDigest = CHECKSUM_PATTERN.find(checksumText)?.groupValues?.get(1)
-                ?.lowercase()
+            val expectedDigest = parseSha256Checksum(checksumText)
                 ?: throw IOException("Kontrolní SHA-256 soubor má neplatný formát.")
 
             val connection = openGithubAsset(update.apkUrl)
@@ -152,7 +151,7 @@ object PureCastUpdateManager {
             if (!temporaryFile.renameTo(verifiedFile)) {
                 throw IOException("Ověřenou APK se nepodařilo bezpečně uložit.")
             }
-            verifyPackageAndSigner(context, verifiedFile)
+            verifyPackageAndSigner(context, verifiedFile, update)
             return verifiedFile
         } catch (error: Exception) {
             temporaryFile.delete()
@@ -182,7 +181,7 @@ object PureCastUpdateManager {
         context.startActivity(intent)
     }
 
-    private fun verifyPackageAndSigner(context: Context, apkFile: File) {
+    private fun verifyPackageAndSigner(context: Context, apkFile: File, update: PureCastUpdateInfo) {
         val packageManager = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             PackageManager.GET_SIGNING_CERTIFICATES
@@ -194,6 +193,16 @@ object PureCastUpdateManager {
             ?: throw IOException("Android nedokázal přečíst instalační APK.")
         if (archiveInfo.packageName != context.packageName) {
             throw IOException("Stažená APK patří jiné aplikaci.")
+        }
+        val archiveVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.longVersionCode
+        } else {
+            archiveInfo.versionCode.toLong()
+        }
+        if (archiveVersionCode != update.versionCode.toLong() ||
+            archiveInfo.versionName != update.versionName
+        ) {
+            throw IOException("Verze uvnitř APK nesouhlasí s aktualizačním manifestem.")
         }
 
         val installedInfo = packageManager.getPackageInfo(context.packageName, flags)
@@ -283,6 +292,12 @@ object PureCastUpdateManager {
             throw IOException("Aktualizace pochází z nepovoleného zdroje.")
         }
     }
+
+    internal fun isUpdateAvailable(updateVersionCode: Int, installedVersionCode: Int): Boolean =
+        updateVersionCode > installedVersionCode
+
+    internal fun parseSha256Checksum(value: String): String? =
+        CHECKSUM_PATTERN.find(value.trim())?.groupValues?.get(1)?.lowercase()
 
     private fun ByteArray.toHex(): String =
         joinToString("") { "%02x".format(it.toInt() and 0xff) }
