@@ -1,5 +1,13 @@
 # PureCast roadmap
 
+## 0.35.0 — Stronger media URL tokens
+- [x] Increase local media URL token entropy from 72 bits to 256 bits.
+- [x] Validate the new 43-character URL-safe token format in the media server and shared-queue URL validator.
+- [x] Add regression coverage for token length and URL-safe alphabet.
+- [ ] Replace plaintext app-to-app shared-queue HTTP with authenticated TLS and certificate pinning.
+- [ ] Evaluate browser/TV HTTPS compatibility separately; preserve DLNA HTTP fallback for TVs that cannot validate the app's local certificate.
+
+
 ## 0.34.0 — Larger media library
 - Increase the combined photo and video library and one-time picker limit from 50 to 150.
 - Keep early URI deduplication and bounded thumbnail work so the larger library does not trigger unbounded decoder concurrency.
