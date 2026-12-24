@@ -15,7 +15,7 @@
 - The host displays the SHA-256 fingerprint of its certificate in the invitation screen and includes it in the copied invitation.
 - A participant must independently obtain and enter that 64-hex-character fingerprint before joining.
 - Every shared-queue HTTPS request uses a custom trust manager that accepts only the pinned certificate, checks its validity period, and compares the SHA-256 digest in constant time.
-- HTTP shared-queue URLs are rejected. There is no plaintext fallback for the queue control API.
+- HTTP shared-queue URLs are rejected. There is no plaintext fallback for the queue control API. All phones in a shared group must run version 0.36.0 or newer.
 - The per-session private key is removed from Android Keystore when the host closes the group.
 
 The fingerprint is an identity check, not a secret. It must be compared with the fingerprint shown on the actual host phone (or passed through another trusted channel). Sending the address, invite code and fingerprint together through an untrusted channel without independently checking the fingerprint defeats the protection against a man-in-the-middle.
