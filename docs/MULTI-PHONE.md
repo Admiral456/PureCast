@@ -2,7 +2,7 @@
 
 PureCast se instaluje jako jedna samostatná Android aplikace z jediného APK. Není potřeba žádný doplňkový APK, samostatný receiver ani instalace na televizi.
 
-PureCast používá jeden Android APK pro telefony Samsung, Xiaomi, Redmi i další kompatibilní Android zařízení. Sdílená skupina funguje v rámci jedné místní Wi-Fi sítě nebo hotspotu telefonu, pokud jeho nastavení dovoluje komunikaci mezi připojenými zařízeními.
+PureCast používá jeden Android APK pro telefony Samsung, Xiaomi, Redmi i další kompatibilní Android zařízení. Pro sdílenou skupinu musí mít všechny telefony verzi 0.36.0 nebo novější; starší HTTP protokol se z bezpečnostních důvodů nepřijímá. Skupina funguje v jedné místní Wi-Fi síti nebo hotspotu telefonu, pokud nastavení dovoluje komunikaci mezi zařízeními.
 
 ## Aktuální chování
 
