@@ -192,6 +192,7 @@ private fun PureCastScreen() {
     var sharedSnapshot by remember { mutableStateOf<GroupQueueSnapshot?>(null) }
     var groupAddressInput by remember { mutableStateOf("") }
     var groupCodeInput by remember { mutableStateOf("") }
+    var groupFingerprintInput by remember { mutableStateOf("") }
     var sharedBusy by remember { mutableStateOf(false) }
     var sharedSyncError by remember { mutableStateOf<String?>(null) }
     var participantPendingRemoval by remember { mutableStateOf<GroupQueueParticipant?>(null) }
@@ -627,6 +628,7 @@ private fun PureCastScreen() {
                 sharedSnapshot = server.snapshot()
                 groupAddressInput = credentials.baseUrl
                 groupCodeInput = credentials.inviteCode.orEmpty()
+                groupFingerprintInput = credentials.certificateFingerprint
                 status = "Sdílená skupina byla založena. Ostatní telefony připoj přes adresu a pozvánkový kód."
                 isError = false
             } catch (error: Exception) {
@@ -649,6 +651,7 @@ private fun PureCastScreen() {
                         groupAddressInput,
                         groupCodeInput,
                         "${senderInfo.brand.displayName} ${senderInfo.model}",
+                        groupFingerprintInput,
                         appContext
                     )
                 }
@@ -1554,7 +1557,7 @@ private fun PureCastScreen() {
                 ) {
                     if (sharedCredentials == null) {
                         Text(
-                            "Jeden telefon založí skupinu. Ostatní se připojí pomocí adresy hostitele a osmiznakového kódu.",
+                            "Jeden telefon založí skupinu. Ostatní se připojí pomocí HTTPS adresy, pozvánkového kódu a ověřeného SHA-256 otisku certifikátu hostitele.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1564,7 +1567,7 @@ private fun PureCastScreen() {
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("Adresa hostitele") },
-                            placeholder = { Text("192.168.1.20:49152") }
+                            placeholder = { Text("https://192.168.1.20:49152") }
                         )
                         OutlinedTextField(
                             value = groupCodeInput,
@@ -1573,6 +1576,21 @@ private fun PureCastScreen() {
                             singleLine = true,
                             label = { Text("Pozvánkový kód") },
                             placeholder = { Text("8 znaků") }
+                        )
+                        OutlinedTextField(
+                            value = groupFingerprintInput,
+                            onValueChange = {
+                                groupFingerprintInput = it.filter { ch ->
+                                    ch.isDigit() || ch.lowercaseChar() in 'a'..'f'
+                                }.take(64).uppercase()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("SHA-256 otisk certifikátu hostitele") },
+                            placeholder = { Text("64 hex znaků") },
+                            supportingText = {
+                                Text("Opiš otisk z hostitelského telefonu. Bez přesné shody se připojení odmítne.")
+                            }
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -1584,7 +1602,7 @@ private fun PureCastScreen() {
                             }
                             OutlinedButton(
                                 onClick = { joinSharedGroup() },
-                                enabled = !sharedBusy && groupAddressInput.isNotBlank() && groupCodeInput.length == 8,
+                                enabled = !sharedBusy && groupAddressInput.isNotBlank() && groupCodeInput.length == 8 && groupFingerprintInput.length == 64,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Připojit se")
@@ -1633,19 +1651,21 @@ private fun PureCastScreen() {
                         if (credentials.isHost) {
                             Text("Adresa: ${credentials.baseUrl}", style = MaterialTheme.typography.bodySmall)
                             Text("Pozvánkový kód: ${credentials.inviteCode}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("SHA-256 otisk certifikátu:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text(credentials.certificateFingerprint, style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(
                                 onClick = {
                                     val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     clipboard.setPrimaryClip(
                                         ClipData.newPlainText(
                                             "PureCast pozvánka",
-                                            "${credentials.baseUrl}\n${credentials.inviteCode}"
+                                            "${credentials.baseUrl}\n${credentials.inviteCode}\n${credentials.certificateFingerprint}"
                                         )
                                     )
                                     Toast.makeText(appContext, "Pozvánka zkopírována.", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("Kopírovat adresu a kód") }
+                            ) { Text("Kopírovat pozvánku včetně otisku") }
                         } else {
                             Text(
                                 "Přidávat položky může každý účastník. Přehrávání, odebírání a změnu pořadí řídí hostitel.",
