@@ -14,7 +14,6 @@ import android.net.Uri
 import android.os.Build
 import java.io.File
 import java.io.FileOutputStream
-import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -138,9 +137,12 @@ object PhotoCollageRenderer {
         } ?: throw IllegalStateException("Fotografii se nepodařilo dekódovat pro koláž.")
     }
 
-    private fun sampleSize(width: Int, height: Int, targetWidth: Int, targetHeight: Int): Int {
-        if (width <= 0 || height <= 0) return 1
-        val factor = max(
+    internal fun sampleSize(width: Int, height: Int, targetWidth: Int, targetHeight: Int): Int {
+        if (width <= 0 || height <= 0 || targetWidth <= 0 || targetHeight <= 0) return 1
+        // Decode enough pixels for the crop, not merely for the uncropped source bounds.
+        // Using max() undersamples wide/tall photos before center-cropping and makes
+        // the resulting collage visibly soft. The smaller ratio is the limiting axis.
+        val factor = minOf(
             width.toFloat() / targetWidth,
             height.toFloat() / targetHeight
         ).toInt().coerceAtLeast(1)

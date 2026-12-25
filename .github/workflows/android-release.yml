@@ -1,28 +1,102 @@
-name: PureCast signed Android release
+name: PureCast automatic Android release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "scripts/**"
+      - "gradle/**"
+      - "gradle.properties"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - ".github/workflows/android-release.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: purecast-stable-release
+  cancel-in-progress: false
+
 jobs:
-  release:
-    name: Build, sign and publish PureCast
+  check-release:
+    name: Check signing setup and release version
     runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+      version_name: ${{ steps.check.outputs.version_name }}
+      version_code: ${{ steps.check.outputs.version_code }}
     steps:
-      - name: Check out tagged source
+      - name: Check out source
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Require tagged commit to be part of main
+      - name: Check permanent signing secrets and version
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYSTORE_BASE64: ${{ secrets.PURECAST_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.PURECAST_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PURECAST_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.PURECAST_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+            echo "::error::Cannot read versionCode/versionName from app/build.gradle.kts."
+            exit 1
+          fi
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] ||
+             [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## PureCast release not published"
+              echo ""
+              echo "The permanent signing key is not configured yet."
+              echo "Add the four PURECAST_* repository secrets and run this workflow again."
+              echo "No APK was published."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          TAG="v$VERSION_NAME"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## PureCast release skipped"
+              echo ""
+              echo "Release $TAG already exists. Increment both versionName and versionCode before publishing another build."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Test, sign and publish PureCast
+    needs: check-release
+    if: needs.check-release.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Require release commit to be part of main
         run: |
           git fetch origin main
           if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::Stable PureCast releases must be tagged from a commit already merged into main."
+            echo "::error::Stable PureCast releases must be built from a commit already merged into main."
             exit 1
           fi
 
@@ -45,64 +119,50 @@ jobs:
       - name: Install Android SDK components
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Load permanent signing key from GitHub Actions secrets
+      - name: Load permanent signing key
         env:
-          PURECAST_KEYSTORE_BASE64: ${{ secrets.PURECAST_KEYSTORE_BASE64 }}
-          PURECAST_KEYSTORE_PASSWORD: ${{ secrets.PURECAST_KEYSTORE_PASSWORD }}
-          PURECAST_KEY_ALIAS: ${{ secrets.PURECAST_KEY_ALIAS }}
-          PURECAST_KEY_PASSWORD: ${{ secrets.PURECAST_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.PURECAST_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
-          if [ -z "$PURECAST_KEYSTORE_BASE64" ] ||
-             [ -z "$PURECAST_KEYSTORE_PASSWORD" ] ||
-             [ -z "$PURECAST_KEY_ALIAS" ] ||
-             [ -z "$PURECAST_KEY_PASSWORD" ]; then
-            echo "::error::Missing one or more required PURECAST signing secrets."
-            exit 1
-          fi
           KEYSTORE_PATH="$RUNNER_TEMP/purecast-release.jks"
-          printf '%s' "$PURECAST_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
           chmod 600 "$KEYSTORE_PATH"
           echo "PURECAST_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-      - name: Run unit tests and build signed release variants
+      - name: Run unit tests and build signed release APK
         env:
           PURECAST_KEYSTORE_PASSWORD: ${{ secrets.PURECAST_KEYSTORE_PASSWORD }}
           PURECAST_KEY_ALIAS: ${{ secrets.PURECAST_KEY_ALIAS }}
           PURECAST_KEY_PASSWORD: ${{ secrets.PURECAST_KEY_PASSWORD }}
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleUnminified
+        run: |
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleUnminified
 
-      - name: Verify the signed user-facing APK
+      - name: Verify APK, package identity and signature
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/unminified/app-unminified.apk app/build/outputs/apk/PureCast.apk
-          python scripts/verify_apk.py app/build/outputs/apk/PureCast.apk
-          ${ANDROID_HOME}/build-tools/36.0.0/aapt dump badging app/build/outputs/apk/PureCast.apk | grep "package: name='com.admiral456.purecast'"
-          ${ANDROID_HOME}/build-tools/36.0.0/apksigner verify --verbose app/build/outputs/apk/PureCast.apk
-          sha256sum app/build/outputs/apk/PureCast.apk > app/build/outputs/apk/PureCast.apk.sha256
+          APK="app/build/outputs/apk/unminified/app-unminified.apk"
+          cp "$APK" app/build/outputs/apk/PureCast.apk
+          APK="app/build/outputs/apk/PureCast.apk"
+          python scripts/verify_apk.py "$APK"
+          "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump badging "$APK" | grep "package: name='com.admiral456.purecast'"
+          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          sha256sum "$APK" > app/build/outputs/apk/PureCast.apk.sha256
 
-      - name: Generate update manifest
+      - name: Generate secure updater manifest
+        env:
+          VERSION_CODE: ${{ needs.check-release.outputs.version_code }}
+          VERSION_NAME: ${{ needs.check-release.outputs.version_name }}
         run: |
           python - <<'PY'
           import json
           import os
-          import re
           from pathlib import Path
 
-          gradle_file = Path("app/build.gradle.kts").read_text(encoding="utf-8")
-          code = re.search(r"versionCode\s*=\s*(\d+)", gradle_file)
-          name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_file)
-          if not code or not name:
-              raise SystemExit("Cannot read app versionCode/versionName from Gradle.")
-          tag = os.environ["GITHUB_REF_NAME"]
-          expected_tag = "v" + name.group(1)
-          if tag != expected_tag:
-              raise SystemExit(f"Tag {tag} does not match app version {expected_tag}.")
           manifest = {
               "packageName": "com.admiral456.purecast",
-              "versionCode": int(code.group(1)),
-              "versionName": name.group(1),
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "versionName": os.environ["VERSION_NAME"],
               "apkAsset": "PureCast.apk",
               "checksumAsset": "PureCast.apk.sha256"
           }
@@ -112,12 +172,12 @@ jobs:
           )
           PY
 
-      - name: Publish GitHub release with APK and update metadata
+      - name: Publish stable release automatically
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ needs.check-release.outputs.version_name }}
         run: |
-          VERSION_NAME=$(grep 'versionName =' app/build.gradle.kts | head -n 1 | cut -d '"' -f 2)
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "v$VERSION_NAME" \
             app/build/outputs/apk/PureCast.apk \
             app/build/outputs/apk/PureCast.apk.sha256 \
             app/build/outputs/apk/PureCast-update.json \

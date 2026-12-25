@@ -1,10 +1,12 @@
 package com.admiral456.purecast.server
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import com.admiral456.purecast.media.MediaFile
 import com.admiral456.purecast.network.WifiNetworkResolver
 import com.google.zxing.BarcodeFormat
@@ -16,6 +18,7 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.File
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -298,7 +301,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
             }.toMap()
 
             val asset = try {
-                context.contentResolver.openAssetFileDescriptor(published.media.uri, "r")
+                openMediaDescriptor(published.media.uri)
             } catch (_: Exception) {
                 null
             }
@@ -363,6 +366,16 @@ class LocalMediaServer(private val context: Context) : Closeable {
                 output.flush()
             }
         }
+    }
+
+    private fun openMediaDescriptor(uri: Uri): AssetFileDescriptor? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val file = uri.path?.let(::File) ?: return null
+            if (!file.isFile) return null
+            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            return AssetFileDescriptor(descriptor, 0L, file.length())
+        }
+        return context.contentResolver.openAssetFileDescriptor(uri, "r")
     }
 
     private fun writeBrowserPlayer(socket: Socket, method: String, token: String, media: MediaFile, pairingCode: String) {
@@ -515,6 +528,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
         } else {
             ""
         }
+        val pageClass = if (media.isImage) "photo-mode" else "media-mode"
         val compatibilityPanel = if (media.isImage || media.isVideo) {
             "<p id=\"compatibility\" class=\"compatibility\">Ověřuji zobrazení originálního souboru v televizoru…</p>"
         } else {
@@ -530,7 +544,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
               <title>PureCast – $escapedName</title>
               <style>
                 *{box-sizing:border-box}
-                html,body{margin:0;min-height:100%;background:#080b13;color:#fff;font-family:system-ui,-apple-system,sans-serif}
+                html,body{margin:0;width:100%;height:100%;min-height:100%;background:#080b13;color:#fff;font-family:system-ui,-apple-system,sans-serif}
                 body{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:76px 22px 26px;gap:18px}
                 header{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:12px;padding:18px 24px;background:rgba(8,11,19,.94);border-bottom:1px solid #20283a}
                 .logo{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,#4059d6,#087f8c);font-weight:800}
@@ -544,9 +558,14 @@ class LocalMediaServer(private val context: Context) : Closeable {
                 .pairing{width:100%;display:flex;flex-direction:column;align-items:center;gap:12px;padding:14px;border:1px solid #4059d6;border-radius:14px;background:#121a2a;text-align:center}.pairing-content{display:flex;align-items:center;justify-content:center;gap:22px;flex-wrap:wrap}.pairing-code{display:flex;flex-direction:column;align-items:center;gap:5px}.pairing span{font-size:12px;color:#bdc9e0}.pairing strong{font-size:36px;letter-spacing:9px;color:#fff;font-variant-numeric:tabular-nums}.pairing small{font-size:11px;line-height:1.4;color:#9eabc5}.pairing-qr{width:190px;height:190px;max-width:42vw;max-height:42vw;padding:7px;border-radius:10px;background:#fff;image-rendering:pixelated}
                 .quality{font-size:12px;color:#8592ac;text-align:center}
                 a{color:#aebeff}
+                body.photo-mode{display:block;width:100vw;height:100vh;height:100dvh;min-height:0;padding:0;gap:0;overflow:hidden;background:#000}
+                body.photo-mode header,body.photo-mode .compatibility,body.photo-mode .quality{display:none}
+                body.photo-mode main{display:block;width:100vw;height:100vh;height:100dvh;margin:0;padding:0;gap:0}
+                body.photo-mode .frame{display:block;width:100%;height:100%;min-height:100%;max-height:none;border:0;border-radius:0;background:#000}
+                body.photo-mode .frame img{display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:contain;object-position:center;background:#000}
               </style>
             </head>
-            <body>
+            <body class="$pageClass">
               <header>
                 <div class="logo">PC</div>
                 <div><h1>PureCast · $escapedName</h1><div class="subtitle">Přehrávání originálního souboru v místní síti</div></div>
@@ -606,14 +625,13 @@ class LocalMediaServer(private val context: Context) : Closeable {
                 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05070d;color:#fff;font-family:system-ui,-apple-system,sans-serif}
                 body{display:flex;flex-direction:column;justify-content:space-between}
                 header{position:absolute;z-index:2;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:18px 24px;color:#c5cde0;background:linear-gradient(180deg,rgba(0,0,0,.68),transparent);font-size:13px;letter-spacing:.08em}
-                main{position:absolute;inset:0;display:grid;place-items:center;padding:4vh 4vw}
-                #photo,#video{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .7s ease}
+                main{position:absolute;inset:0;display:grid;place-items:center;padding:0}
+                #photo,#video{display:block;max-width:100vw;max-height:100vh;width:100vw;height:100vh;object-fit:contain;object-position:center;opacity:0;transition:opacity .7s ease;background:#000}
                 #photo.shown,#video.shown{opacity:1}
                 #photo{display:block}
                 #video{display:none;background:#000}
                 .cinematic #photo,.cinematic #video{object-fit:cover}
-                .gallery main{padding:7vh 8vw}
-                .elegant main{padding:6vh 7vw}
+                .gallery main,.elegant main{padding:0}
                 #overlay{position:absolute;z-index:2;left:0;right:0;bottom:0;padding:64px 32px 28px;background:linear-gradient(transparent,rgba(0,0,0,.72));opacity:0;transition:opacity .25s}
                 .elegant #overlay,.gallery #overlay,.cinematic #overlay{opacity:1}
                 #title{font-size:clamp(15px,2.2vw,28px);font-weight:600;overflow-wrap:anywhere}
@@ -744,14 +762,20 @@ class LocalMediaServer(private val context: Context) : Closeable {
                       releaseVideo();
                       photo.style.display = 'block';
                       photo.classList.remove('shown');
-                      photo.onload = () => photo.classList.add('shown');
+                      photo.onload = () => {
+                        photo.classList.add('shown');
+                        // Start the interval only after the TV has actually loaded
+                        // the full-resolution image; slow Wi-Fi must not skip photos.
+                        schedule();
+                      };
                       photo.onerror = () => {
-                        notice.textContent = 'Tuto fotografii se nepodařilo načíst. Zkus další položku.';
+                        notice.textContent = 'Tuto fotografii se nepodařilo načíst. Přeskakuji na další položku…';
                         notice.classList.add('visible');
+                        clearTimer();
+                        timer = window.setTimeout(advance, 7_000);
                       };
                       photo.src = item.url;
                       photo.alt = item.title;
-                      schedule();
                     }
                   };
                   const schedule = () => {

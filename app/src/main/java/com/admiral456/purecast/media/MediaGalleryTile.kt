@@ -188,7 +188,7 @@ fun MediaGalleryTile(
                     enabled = canPlayBrowser,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                ) { Text("TV", maxLines = 1) }
+                ) { Text("Web", maxLines = 1) }
             }
             TextButton(
                 onClick = onAddToQueue,
