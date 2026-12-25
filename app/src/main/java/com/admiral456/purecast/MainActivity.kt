@@ -238,6 +238,9 @@ private fun PureCastScreen(
     val controller = remember { DlnaController(appContext) }
     val webOsController = remember { WebOsController(appContext) }
     val senderInfo = remember { SenderDeviceInfo.current() }
+    val dlnaMediaServer = remember { PureCastRuntime.getDlnaMediaServer(appContext) }
+    var isDlnaLibrarySharing by remember { mutableStateOf(dlnaMediaServer.isRunning) }
+    var dlnaLibraryBaseUrl by remember { mutableStateOf(dlnaMediaServer.baseUrl.orEmpty()) }
 
     var devices by remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
     var webOsDevices by remember { mutableStateOf<List<WebOsTv>>(emptyList()) }
@@ -1626,7 +1629,95 @@ private fun PureCastScreen(
         }
 
         if (selectedTab == PureCastTab.TELEVISION) item {
-            SectionTitle("Televize", "Hlavní připojení: DLNA / UPnP MediaRenderer. LG webOS je oddělená záložní možnost.")
+            SectionTitle("Televize", "Přenášej originální soubory přes DLNA. PureCast umí také nabídnout knihovnu, kterou si TV sama prohlédne.")
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Sdílet knihovnu do TV", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Telefon bude fungovat jako DLNA MediaServer. Televize si sama zobrazí seznam fotografií a videí a vybraný originální soubor si stáhne přímo z telefonu. Bez cloudu, webového prohlížeče, zrcadlení a překódování.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Knihovna připravená ke sdílení: ${selectedFiles.count { it.isImage }} fotografií · ${selectedFiles.count { it.isVideo }} videí",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    if (isDlnaLibrarySharing) {
+                        StatusMessage(
+                            text = "Sdílení je zapnuté. Síťová adresa: $dlnaLibraryBaseUrl",
+                            error = false
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    busyLabel = "Zastavuji sdílení knihovny…"
+                                    try {
+                                        withContext(Dispatchers.IO) { dlnaMediaServer.stop() }
+                                        isDlnaLibrarySharing = false
+                                        dlnaLibraryBaseUrl = ""
+                                        isError = false
+                                        status = "Sdílení knihovny do TV bylo zastaveno."
+                                    } catch (error: Exception) {
+                                        isError = true
+                                        status = error.message ?: "Sdílení knihovny se nepodařilo zastavit."
+                                    } finally {
+                                        busyLabel = null
+                                    }
+                                }
+                            },
+                            enabled = busyLabel == null,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Zastavit sdílení knihovny") }
+                    } else {
+                        Button(
+                            onClick = {
+                                val librarySnapshot = selectedFiles.toList().filter { it.isPlayableMedia }
+                                scope.launch {
+                                    busyLabel = "Spouštím DLNA MediaServer…"
+                                    isError = false
+                                    try {
+                                        PureCastPlaybackService.start(appContext)
+                                        val address = withContext(Dispatchers.IO) {
+                                            dlnaMediaServer.start(librarySnapshot)
+                                        }
+                                        dlnaLibraryBaseUrl = address
+                                        isDlnaLibrarySharing = true
+                                        status = "Knihovna je sdílena v místní síti. Na TV otevři Konektor zařízení → Chytrý telefon → Sdílení obsahu → Kabelová síť LAN / Wi-Fi."
+                                    } catch (error: Exception) {
+                                        isError = true
+                                        status = error.message ?: "DLNA MediaServer se nepodařilo spustit."
+                                    } finally {
+                                        busyLabel = null
+                                    }
+                                }
+                            },
+                            enabled = selectedFiles.any { it.isPlayableMedia } && busyLabel == null,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            if (busyLabel == "Spouštím DLNA MediaServer…") {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.width(18.dp).height(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Text("Spustit DLNA MediaServer")
+                        }
+                        Text(
+                            "Na LG: Home → Konektor zařízení → Chytrý telefon → Sdílení obsahu → Kabelová síť LAN / Wi-Fi. Pokud jsi do PureCast ještě nenačetl galerii, nejdříve ji načti na kartě Fotky a videa.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
