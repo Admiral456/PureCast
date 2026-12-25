@@ -45,8 +45,7 @@ object AmbientVideoCompletionPolicy {
         durationSeconds: Long?
     ): Boolean =
         transportState?.trim()?.uppercase() in setOf("PLAYING", "PAUSED_PLAYBACK") ||
-            (positionSeconds ?: 0L) > 0L ||
-            (durationSeconds ?: 0L) > 0L
+            (positionSeconds ?: 0L) > 0L
 
     /**
      * Fallback for renderers that report PLAYING but omit their track duration
