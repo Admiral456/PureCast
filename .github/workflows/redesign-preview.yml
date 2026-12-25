@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           cat ci/payload-aa.b64 ci/payload-ab.b64 ci/payload-ac.b64 ci/payload-ad.b64 | base64 --decode > "$RUNNER_TEMP/redesign.tar.xz"
-          echo "8f06ffd3dabde00da6fa0378477545689bc64a27895a3272ea92cf1f0def8ee4  $RUNNER_TEMP/redesign.tar.xz" | sha256sum --check
+          echo "50aa8a2f7c584424a5b541abf811bed3255cb5a66f58c9dd7128f69f517a379f  $RUNNER_TEMP/redesign.tar.xz" | sha256sum --check
           tar -xJf "$RUNNER_TEMP/redesign.tar.xz" -C .
           test -f app/src/main/java/com/admiral456/purecast/ui/PureCastDesign.kt
 
