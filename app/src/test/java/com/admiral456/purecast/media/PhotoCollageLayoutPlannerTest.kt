@@ -57,6 +57,14 @@ class PhotoCollageLayoutPlannerTest {
             }
     }
 
+    @Test
+    fun samplingPreservesDetailNeededForCenterCrop() {
+        assertEquals(1, PhotoCollageRenderer.sampleSize(4_000, 1_000, 1_000, 1_000))
+        assertEquals(2, PhotoCollageRenderer.sampleSize(4_000, 3_000, 1_000, 1_000))
+        assertEquals(2, PhotoCollageRenderer.sampleSize(2_000, 5_000, 1_000, 1_000))
+        assertEquals(1, PhotoCollageRenderer.sampleSize(800, 600, 1_000, 1_000))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun layoutRejectsTooFewPhotos() {
         PhotoCollageLayoutPlanner.plan(PhotoCollageLayout.TWO_SIDE, 1)
