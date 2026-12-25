@@ -131,7 +131,7 @@ class DlnaDiscovery(context: Context) {
             if (multicastLock.isHeld) multicastLock.release()
         }
         return locations.mapNotNull { (location, sourceAddress) ->
-            val targetNetwork = WifiNetworkResolver.networkForAddress(appContext, sourceAddress)
+            val targetNetwork = wifiNetwork ?: WifiNetworkResolver.networkForAddress(appContext, sourceAddress)
             loadRendererDescription(location, sourceAddress, targetNetwork)
         }.distinctBy { it.id }
     }
