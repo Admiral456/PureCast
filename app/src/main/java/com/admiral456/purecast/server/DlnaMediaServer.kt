@@ -310,7 +310,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                     }
                     "GetSystemUpdateID" -> listOf("Id" to "1")
                     "GetSearchCapabilities" -> listOf("SearchCaps" to "")
-                    "GetSortCapabilities" -> listOf("SortCaps" to "dc:title,upnp:class,dc:date")
+                    "GetSortCapabilities" -> listOf("SortCaps" to "dc:title")
                     else -> throw UpnpActionException(401, "Invalid Action")
                 }
                 DlnaSsdpProtocol.CONNECTION_MANAGER -> when (actionName) {
@@ -531,7 +531,9 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         val token = sessionToken ?: return emptyList()
         val photos = mutableListOf<DlnaCatalogEntry>()
         val videos = mutableListOf<DlnaCatalogEntry>()
-        mediaById.forEach { (id, media) ->
+        mediaById.entries
+            .sortedBy { it.key.substringAfterLast('_').toIntOrNull() ?: Int.MAX_VALUE }
+            .forEach { (id, media) ->
             val parentId = if (media.isImage) "photos" else "videos"
             val entry = DlnaCatalogEntry(
                 id = id,
