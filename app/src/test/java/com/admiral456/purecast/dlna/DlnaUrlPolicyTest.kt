@@ -2,6 +2,8 @@ package com.admiral456.purecast.dlna
 
 import java.net.InetAddress
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +33,25 @@ class DlnaUrlPolicyTest {
         )
     }
 
+    @Test
+    fun pinsAdvertisedLocationToTheActualSsdpSourceAddress() {
+        assertEquals(
+            "http://192.168.1.40:8200/device.xml?root=1",
+            DlnaUrlPolicy.locationForSource("http://lg-tv.local:8200/device.xml?root=1", renderer)
+        )
+    }
+
+    @Test
+    fun refusesToBuildLocationFromNonLocalSourceOrUnsafeUri() {
+        assertNull(
+            DlnaUrlPolicy.locationForSource(
+                "http://lg-tv.local:8200/device.xml",
+                InetAddress.getByName("8.8.8.8")
+            )
+        )
+        assertNull(DlnaUrlPolicy.locationForSource("http://user@lg-tv.local/device.xml", renderer))
+        assertNull(DlnaUrlPolicy.locationForSource("http://lg-tv.local:0/device.xml", renderer))
+    }
     @Test
     fun controlUrlMustStayOnTheDiscoveredRendererHost() {
         val location = "http://192.168.1.40:8200/device.xml"
