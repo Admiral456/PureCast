@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.41.0
+- Added an optional shortcut to Android's system Cast settings from the TV screen.
+- Kept system casting separate from PureCast Direct Play; phones without a Cast settings activity continue to use DLNA or LG webOS playback.
+- Added a clear fallback message when the Android system Cast settings screen is unavailable.
+
 ## 0.29.0
 - Added LG webOS television discovery over SSDP.
 - Added one-time webOS pairing with a locally stored client key.
