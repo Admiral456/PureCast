@@ -6,6 +6,7 @@ import com.admiral456.purecast.network.WifiNetworkResolver
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -16,8 +17,10 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.DatagramPacket
-import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
 import java.net.InetAddress
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -36,35 +39,78 @@ class WebOsController(context: Context) {
 
     suspend fun discover(timeoutMs: Long = DEFAULT_DISCOVERY_TIMEOUT_MS): List<WebOsTv> =
         withContext(Dispatchers.IO) {
+            val localIpv4 = WifiNetworkResolver.localLanIpv4(appContext)
+            // Prefer the Android Network whose route contains the selected LAN address.
+            // If Android does not expose a matching Network (some hotspot implementations),
+            // bind the multicast socket directly to the local interface instead.
+            val wifiNetwork = if (localIpv4 != null) {
+                WifiNetworkResolver.networkForAddress(appContext, localIpv4)
+            } else {
+                WifiNetworkResolver.activeWifiNetwork(appContext)
+            }
+            if (wifiNetwork == null && localIpv4 == null) {
+                throw IllegalStateException(
+                    "Pro vyhledání LG televizoru není dostupná místní Wi-Fi ani hotspot. Připoj telefon a televizor ke stejné síti."
+                )
+            }
+
             val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             val multicastLock = wifi.createMulticastLock("PureCast-webOS-SSDP").apply {
                 setReferenceCounted(false)
                 acquire()
             }
-            val wifiNetwork = WifiNetworkResolver.activeWifiNetwork(appContext)
             val found = linkedSetOf<String>()
             try {
-                DatagramSocket().use { socket ->
-                    wifiNetwork?.let { network ->
+                MulticastSocket(null).use { socket ->
+                    socket.reuseAddress = true
+                    if (localIpv4 != null) {
+                        runCatching { NetworkInterface.getByInetAddress(localIpv4) }
+                            .getOrNull()?.let { networkInterface ->
+                                runCatching { socket.networkInterface = networkInterface }
+                            }
+                    }
+                    if (wifiNetwork != null) {
                         try {
-                            network.bindSocket(socket)
+                            wifiNetwork.bindSocket(socket)
                         } catch (error: Exception) {
                             throw IllegalStateException(
-                                "Vyhledávání LG televizoru se nepodařilo navázat na Wi-Fi síť.",
+                                "Vyhledávání LG televizoru se nepodařilo navázat na místní Wi-Fi síť.",
+                                error
+                            )
+                        }
+                    } else {
+                        val localAddress = localIpv4
+                            ?: throw IllegalStateException("Není dostupná místní IPv4 adresa pro vyhledání LG televizoru.")
+                        try {
+                            socket.bind(InetSocketAddress(localAddress, 0))
+                            NetworkInterface.getByInetAddress(localAddress)?.let {
+                                socket.networkInterface = it
+                            }
+                        } catch (error: Exception) {
+                            throw IllegalStateException(
+                                "Vyhledávání LG televizoru se nepodařilo navázat na místní Wi-Fi nebo hotspot.",
                                 error
                             )
                         }
                     }
-                    socket.soTimeout = 300
+
+                    socket.soTimeout = 250
                     val destination = InetAddress.getByName(SSDP_MULTICAST_ADDRESS)
-                    val request = (
-                        "M-SEARCH * HTTP/1.1\r\n" +
-                            "HOST: $SSDP_MULTICAST_ADDRESS:1900\r\n" +
-                            "MAN: \"ssdp:discover\"\r\n" +
-                            "MX: 2\r\n" +
-                            "ST: $SSDP_TARGET\r\n\r\n"
-                        ).toByteArray(Charsets.UTF_8)
-                    socket.send(DatagramPacket(request, request.size, destination, SSDP_PORT))
+                    val targets = listOf(SSDP_TARGET, "ssdp:all")
+                    // Some older webOS builds occasionally miss the first M-SEARCH.
+                    repeat(2) { round ->
+                        targets.forEach { target ->
+                            val request = (
+                                "M-SEARCH * HTTP/1.1\\r\\n" +
+                                    "HOST: $SSDP_MULTICAST_ADDRESS:1900\\r\\n" +
+                                    "MAN: \\"ssdp:discover\\"\\r\\n" +
+                                    "MX: 2\\r\\n" +
+                                    "ST: $target\\r\\n\\r\\n"
+                                ).toByteArray(Charsets.UTF_8)
+                            socket.send(DatagramPacket(request, request.size, destination, SSDP_PORT))
+                        }
+                        if (round == 0) delay(180L)
+                    }
 
                     val deadline = System.currentTimeMillis() + timeoutMs
                     while (System.currentTimeMillis() < deadline) {
@@ -73,12 +119,14 @@ class WebOsController(context: Context) {
                             val packet = DatagramPacket(buffer, buffer.size)
                             socket.receive(packet)
                             val response = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
-                            if (!response.contains(SSDP_TARGET, ignoreCase = true)) continue
-                            val host = parseLocationHost(response)
+                            if (!WebOsDiscoveryPolicy.isTargetResponse(response)) continue
+                            val host = WebOsDiscoveryPolicy.locationHost(response)
                                 ?: (packet.address as? Inet4Address)?.hostAddress
-                            if (!host.isNullOrBlank() && host != "0.0.0.0") found.add(host)
+                            if (!host.isNullOrBlank() && host != "0.0.0.0" && !host.equals("localhost", true)) {
+                                found.add(host)
+                            }
                         } catch (_: java.net.SocketTimeoutException) {
-                            // Continue until the discovery window expires.
+                            // Continue collecting responses until the search window expires.
                         }
                     }
                 }
@@ -240,7 +288,7 @@ class WebOsController(context: Context) {
         private const val KEY_PREFIX = "client_key_"
         private const val SSDP_MULTICAST_ADDRESS = "239.255.255.250"
         private const val SSDP_PORT = 1900
-        private const val SSDP_TARGET = "urn:lge-com:service:webos-second-screen:1"
+        private const val SSDP_TARGET = WebOsDiscoveryPolicy.SSDP_TARGET
         private const val WEBSOCKET_PORT = 3000
         private const val OPEN_BROWSER_URI = "ssap://system.launcher/open"
         private const val APP_VERSION = "0.29.0"
