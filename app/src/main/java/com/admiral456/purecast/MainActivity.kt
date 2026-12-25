@@ -1699,6 +1699,29 @@ private fun PureCastScreen(
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = {
+                            val opened = runCatching {
+                                context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                            }.isSuccess
+                            if (!opened) {
+                                Toast.makeText(
+                                    context,
+                                    "Systémová nabídka Cast není na tomto telefonu dostupná. PureCast můžeš dál používat přes DLNA nebo LG webOS.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("Otevřít systémovou nabídku Cast")
+                    }
+                    Text(
+                        "Otevře systémovou nabídku telefonu, pokud ji výrobce poskytuje. Může nabídnout i bezdrátové zrcadlení, pokud ho telefon podporuje. PureCast Miracast nevyžaduje; přehrávání přes DLNA nebo webOS funguje dál.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     StatusMessage(text = status, error = isError)
                     if (webOsDevices.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
