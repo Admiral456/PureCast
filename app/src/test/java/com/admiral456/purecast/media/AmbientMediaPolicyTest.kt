@@ -138,7 +138,7 @@ class AmbientMediaPolicyTest {
     }
 
     @Test
-    fun rendererTrackMetadataCountsAsPlaybackEvidence() {
+    fun observedStateOrProgressCountsAsPlaybackEvidence() {
         assertTrue(AmbientVideoCompletionPolicy.hasObservedPlayback("PLAYING", null))
         assertTrue(AmbientVideoCompletionPolicy.hasObservedPlayback("PAUSED_PLAYBACK", 0L))
         assertFalse(AmbientVideoCompletionPolicy.hasObservedPlayback("UNKNOWN", 0L))
