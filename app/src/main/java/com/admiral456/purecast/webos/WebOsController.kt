@@ -146,7 +146,9 @@ class WebOsController(context: Context) {
             "Adresa přehrávače není platná lokální HTTP adresa."
         }
 
-        val wifiNetwork = WifiNetworkResolver.activeWifiNetwork(appContext)
+        val tvAddress = runCatching { InetAddress.getByName(tv.host) }.getOrNull()
+        val wifiNetwork = tvAddress?.let { WifiNetworkResolver.networkForAddress(appContext, it) }
+            ?: WifiNetworkResolver.activeWifiNetwork(appContext)
         val clientBuilder = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
