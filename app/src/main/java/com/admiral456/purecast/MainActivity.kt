@@ -517,7 +517,7 @@ private fun PureCastScreen(
         importMediaUris(uris, appendToLibrary = true)
     }
 
-    suspend fun playOnNow(device: DlnaDevice, file: MediaFile): Boolean {
+    suspend fun playOnNow(device: DlnaDevice, file: MediaFile, waitForImageDelivery: Boolean = false): Boolean {
         val existingQueueIndex = playbackQueue.indexOfFirst { it.uri == file.uri }
         if (existingQueueIndex < 0) {
             playbackQueue.add(file)
@@ -546,8 +546,9 @@ private fun PureCastScreen(
                     "Televize neposkytla seznam formátů; kompatibilita zůstává neověřená."
             }
             PureCastPlaybackService.start(appContext)
+            val mediaServer = PureCastRuntime.getMediaServer(appContext)
             val streamUrl = withContext(Dispatchers.IO) {
-                PureCastRuntime.getMediaServer(appContext).publish(file)
+                mediaServer.publish(file)
             }
             playingDevice = device
             playingFile = file
@@ -561,6 +562,15 @@ private fun PureCastScreen(
             positionInfo = null
             seekPreviewSeconds = 0f
             controller.play(device, streamUrl, file)
+            if (waitForImageDelivery && file.isImage) {
+                status = "Televizor načítá fotografii: ${file.displayName}"
+                val delivered = mediaServer.awaitMediaDelivered(streamUrl)
+                if (!delivered) {
+                    isError = true
+                    status = "Televizor nestáhl celou fotografii v časovém limitu. Prezentaci jsem zastavil, aby snímek nepřeskočil dříve, než se zobrazí."
+                    return false
+                }
+            }
             status = "Příkaz k přehrání byl odeslán do ${device.friendlyName}. " + compatibilityNote
             true
         } catch (cancelled: CancellationException) {
@@ -843,7 +853,7 @@ private fun PureCastScreen(
                 while (true) {
                     while (ambientPaused) delay(200L)
                     val item = media[order[position]]
-                    if (!playOnNow(device, item)) break
+                    if (!playOnNow(device, item, waitForImageDelivery = item.isImage)) break
 
                     val completed = if (item.isVideo) {
                         waitForAmbientVideo(device, item)
