@@ -39,6 +39,15 @@ object AmbientVideoCompletionPolicy {
             transportState?.trim()?.uppercase() in completedStates
     }
 
+    fun hasObservedPlayback(
+        transportState: String?,
+        positionSeconds: Long?,
+        durationSeconds: Long?
+    ): Boolean =
+        transportState?.trim()?.uppercase() in setOf("PLAYING", "PAUSED_PLAYBACK") ||
+            (positionSeconds ?: 0L) > 0L ||
+            (durationSeconds ?: 0L) > 0L
+
     /**
      * Fallback for renderers that report PLAYING but omit their track duration
      * and never transition to STOPPED. The local file duration is read from the
