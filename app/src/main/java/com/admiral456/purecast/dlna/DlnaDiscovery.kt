@@ -194,7 +194,7 @@ class DlnaDiscovery(context: Context) {
             val urlBaseNodes = document.elementsByLocalName("URLBase")
             val urlBaseText = urlBaseNodes.item(0)?.textContent?.trim().orEmpty()
             val controlBase = if (urlBaseText.isNotBlank()) {
-                val advertisedBase = URL(location, urlBaseText)
+                val advertisedBase = URL(URL(location), urlBaseText)
                 val safeBase = DlnaUrlPolicy.locationForSource(advertisedBase.toExternalForm(), sourceAddress)
                     ?: return null
                 URL(safeBase)
