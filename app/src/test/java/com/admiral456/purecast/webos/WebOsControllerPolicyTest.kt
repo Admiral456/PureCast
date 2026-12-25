@@ -53,7 +53,4 @@ LOCATION: file:///etc/passwd
         assertNull(WebOsDiscoveryPolicy.locationHost(response))
     }
 
-    companion object {
-        private const val WEBOS_SSDP_TARGET = "urn:lge-com:service:webos-second-screen:1"
-    }
 }
