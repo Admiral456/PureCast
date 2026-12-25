@@ -311,6 +311,14 @@ private fun PureCastScreen(
 
     val activeDevice = devices.firstOrNull { it.id == selectedDeviceId }
     val selectedWebOsDevice = webOsDevices.firstOrNull { it.host == selectedWebOsHost }
+    // A selected LG webOS television can also be present in the DLNA renderer list.
+    // Prefer its native DLNA receiver so photos, slideshows and collages do not
+    // require launching the TV's web browser.
+    val directPlaybackDevice = activeDevice ?: selectedWebOsDevice?.let { webOsTv ->
+        devices.firstOrNull { device ->
+            Uri.parse(device.location).host?.equals(webOsTv.host, ignoreCase = true) == true
+        }
+    }
     DisposableEffect(groupServer) {
         onDispose { groupServer?.close() }
     }
@@ -559,7 +567,7 @@ private fun PureCastScreen(
             playingSharedEntryId = null
             isError = true
             status = (error.message ?: "Přehrávání se nepodařilo.") +
-                " " + compatibilityNote + " Můžeš zkusit přehrávač v prohlížeči televize níže."
+                " " + compatibilityNote + " Zkontroluj, zda má televizor povolené DLNA přehrávání."
             false
         } finally {
             busyLabel = null
@@ -750,7 +758,7 @@ private fun PureCastScreen(
         val media = selectedFiles.filter {
             AmbientMediaModePolicy.includes(it.isImage, it.isVideo, ambientMediaMode)
         }.take(MAX_SELECTED_MEDIA)
-        val device = activeDevice
+        val device = directPlaybackDevice
         if (media.isEmpty()) {
             isError = true
             status = "Ve zvoleném režimu nejsou žádné fotografie ani videa."
@@ -898,9 +906,12 @@ private fun PureCastScreen(
                 generatedCollageFile?.delete()
                 generatedCollageFile = collage.uri.path?.let(::File)
 
-                val device = activeDevice
+                val device = directPlaybackDevice
                 if (device != null) {
-                    playOnNow(device, collage)
+                    if (!playOnNow(device, collage)) {
+                        status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
+                        isError = true
+                    }
                 } else {
                     PureCastPlaybackService.start(appContext)
                     val server = PureCastRuntime.getMediaServer(appContext)
@@ -1349,14 +1360,14 @@ private fun PureCastScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (activeDevice == null) {
+                    if (directPlaybackDevice == null) {
                         Text("Vzhled prezentace", style = MaterialTheme.typography.labelLarge)
                         AmbientDisplayStyle.values().forEach { style ->
                             FilterChip(selected = ambientStyle == style, onClick = { ambientStyle = style }, label = { Text(style.title) })
                         }
                     } else {
                         Text(
-                            "Při přímém DLNA přenosu určuje vzhled fotografie televizor. Grafické styly jsou dostupné v režimu TV prohlížeče.",
+                            "Při přímém DLNA přenosu určuje vzhled fotografie televizor. Grafické styly jsou dostupné pouze v režimu TV prohlížeče.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1366,8 +1377,8 @@ private fun PureCastScreen(
                         FilterChip(selected = ambientShuffle, onClick = { ambientShuffle = !ambientShuffle }, label = { Text("Náhodně") })
                     }
                     Text(
-                        if (activeDevice != null) {
-                            "Fotografie se střídají podle intervalu. Video se přepne až po dokončení; televizor musí poskytovat stav nebo délku přehrávání."
+                        if (directPlaybackDevice != null) {
+                            "Fotografie se střídají přímo v televizoru přes DLNA. Video se přepne až po dokončení; televizor musí poskytovat stav nebo délku přehrávání."
                         } else {
                             "TV prohlížeč zobrazí fotografie a video přehraje celé. Podpora konkrétního video kodeku závisí na televizoru."
                         },
@@ -1380,10 +1391,10 @@ private fun PureCastScreen(
                 TextButton(
                     onClick = {
                         showAmbientDialog = false
-                        if (activeDevice != null) startAmbientOnDlna() else prepareAmbientBrowser()
+                        if (directPlaybackDevice != null) startAmbientOnDlna() else prepareAmbientBrowser()
                     },
                     enabled = ambientMediaCount > 0 && busyLabel == null
-                ) { Text(if (activeDevice != null) "Spustit prezentaci" else "Připravit prezentaci") }
+                ) { Text(if (directPlaybackDevice != null) "Spustit prezentaci" else "Připravit prezentaci") }
             },
             dismissButton = { TextButton(onClick = { showAmbientDialog = false }) { Text("Zrušit") } }
         )
@@ -1976,7 +1987,7 @@ private fun PureCastScreen(
                                         sizeLabel = formatSize(file.sizeBytes),
                                         isBusy = busyLabel == file.displayName,
                                         isQueued = isQueued,
-                                        canPlayDlna = activeDevice != null && busyLabel == null && file.isPlayableMedia,
+                                        canPlayDlna = directPlaybackDevice != null && busyLabel == null && file.isPlayableMedia,
                                         canPlayBrowser = busyLabel == null && file.isPlayableMedia,
                                         canAddToQueue = file.isPlayableMedia && !isQueued,
                                         hasSharedQueue = sharedCredentials != null,
@@ -1987,10 +1998,10 @@ private fun PureCastScreen(
                                             if (queuedIndex >= 0) removeFromQueue(queuedIndex)
                                         },
                                         onPlayDlna = {
-                                            val device = activeDevice
-                                            if (device == null) {
-                                                isError = true
-                                                status = "Nejdříve vyber nebo vyhledej DLNA televizor."
+                                             val device = directPlaybackDevice
+                                             if (device == null) {
+                                                 isError = true
+                                                 status = "Nejdříve vyber nebo vyhledej televizor podporující DLNA."
                                             } else {
                                                 playOn(device, file)
                                             }
