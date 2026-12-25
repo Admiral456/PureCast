@@ -761,8 +761,11 @@ private fun PureCastScreen(
             }
 
             latestState = transport?.state?.trim()?.uppercase() ?: latestState
-            if (latestState == "PLAYING" || latestState == "PAUSED_PLAYBACK" ||
-                (position?.positionSeconds ?: 0L) > 0L
+            if (AmbientVideoCompletionPolicy.hasObservedPlayback(
+                    transportState = latestState,
+                    positionSeconds = position?.positionSeconds,
+                    durationSeconds = position?.durationSeconds
+                )
             ) {
                 playbackWasObserved = true
             }
