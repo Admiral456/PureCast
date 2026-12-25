@@ -156,9 +156,8 @@ class LocalMediaServer(private val context: Context) : Closeable {
         if (!uri.path.orEmpty().startsWith("/media/")) return false
         val token = uri.lastPathSegment?.takeIf { it.matches(TOKEN_PATTERN) } ?: return false
         val published = mediaByToken[token] ?: return false
-        val totalLength = published.media.sizeBytes ?: return false
         return withTimeoutOrNull(timeoutMs) {
-            while (!published.transferCoverage.isComplete(totalLength)) {
+            while (!published.transferCoverage.isComplete()) {
                 delay(MEDIA_DELIVERY_POLL_INTERVAL_MS)
             }
             true
