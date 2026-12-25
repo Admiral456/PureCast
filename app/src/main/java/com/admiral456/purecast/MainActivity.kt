@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -84,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import com.admiral456.purecast.device.ReceiverBrandClassifier
 import com.admiral456.purecast.device.SenderDeviceInfo
 import com.admiral456.purecast.dlna.DlnaController
+import com.admiral456.purecast.dlna.DlnaPlaybackTargetPolicy
 import com.admiral456.purecast.dlna.DlnaCompatibility
 import com.admiral456.purecast.dlna.MediaCompatibility
 import com.admiral456.purecast.dlna.DlnaDevice
@@ -96,6 +98,8 @@ import com.admiral456.purecast.dlna.UpnpTime
 import com.admiral456.purecast.webos.WebOsController
 import com.admiral456.purecast.webos.WebOsTv
 import com.admiral456.purecast.media.MediaFile
+import com.admiral456.purecast.media.MediaInspector
+import com.admiral456.purecast.media.AmbientPresentationPlan
 import com.admiral456.purecast.media.MediaImportPolicy
 import com.admiral456.purecast.media.MediaGalleryTile
 import com.admiral456.purecast.media.MediaKindFilter
@@ -143,6 +147,7 @@ import kotlinx.coroutines.withContext
 private const val MAX_SELECTED_MEDIA = 150
 private const val MAX_AMBIENT_STATUS_FAILURES = 4
 private const val MAX_AMBIENT_VIDEO_START_POLLS = 12
+private const val AMBIENT_STATUS_POLL_INTERVAL_MS = 1_500L
 
 private enum class PureCastTab { GALLERY, TELEVISION, PLAYBACK, SHARED, SETTINGS }
 private const val MAX_GALLERY_SCAN_ITEMS = 250
@@ -311,14 +316,14 @@ private fun PureCastScreen(
 
     val activeDevice = devices.firstOrNull { it.id == selectedDeviceId }
     val selectedWebOsDevice = webOsDevices.firstOrNull { it.host == selectedWebOsHost }
-    // A selected LG webOS television can also be present in the DLNA renderer list.
-    // Prefer its native DLNA receiver so photos, slideshows and collages do not
-    // require launching the TV's web browser.
-    val directPlaybackDevice = activeDevice ?: selectedWebOsDevice?.let { webOsTv ->
-        devices.firstOrNull { device ->
-            Uri.parse(device.location).host?.equals(webOsTv.host, ignoreCase = true) == true
-        }
-    }
+    // A selected LG webOS endpoint must be paired with the MediaRenderer on the
+    // same host. Never fall back to an unrelated DLNA device: that can make the
+    // selected TV appear connected while playback is sent somewhere else.
+    val directPlaybackDevice = DlnaPlaybackTargetPolicy.select(
+        selectedWebOsHost = selectedWebOsDevice?.host,
+        selectedDlnaDevice = activeDevice,
+        discoveredDevices = devices
+    )
     DisposableEffect(groupServer) {
         onDispose { groupServer?.close() }
     }
@@ -512,7 +517,7 @@ private fun PureCastScreen(
         importMediaUris(uris, appendToLibrary = true)
     }
 
-    suspend fun playOnNow(device: DlnaDevice, file: MediaFile): Boolean {
+    suspend fun playOnNow(device: DlnaDevice, file: MediaFile, waitForImageDelivery: Boolean = false): Boolean {
         val existingQueueIndex = playbackQueue.indexOfFirst { it.uri == file.uri }
         if (existingQueueIndex < 0) {
             playbackQueue.add(file)
@@ -541,8 +546,9 @@ private fun PureCastScreen(
                     "Televize neposkytla seznam formátů; kompatibilita zůstává neověřená."
             }
             PureCastPlaybackService.start(appContext)
+            val mediaServer = PureCastRuntime.getMediaServer(appContext)
             val streamUrl = withContext(Dispatchers.IO) {
-                PureCastRuntime.getMediaServer(appContext).publish(file)
+                mediaServer.publish(file)
             }
             playingDevice = device
             playingFile = file
@@ -556,6 +562,15 @@ private fun PureCastScreen(
             positionInfo = null
             seekPreviewSeconds = 0f
             controller.play(device, streamUrl, file)
+            if (waitForImageDelivery && file.isImage) {
+                status = "Televizor načítá fotografii: ${file.displayName}"
+                val delivered = mediaServer.awaitMediaDelivered(streamUrl)
+                if (!delivered) {
+                    isError = true
+                    status = "Televizor nestáhl celou fotografii v časovém limitu. Prezentaci jsem zastavil, aby snímek nepřeskočil dříve, než se zobrazí."
+                    return false
+                }
+            }
             status = "Příkaz k přehrání byl odeslán do ${device.friendlyName}. " + compatibilityNote
             true
         } catch (cancelled: CancellationException) {
@@ -648,25 +663,26 @@ private fun PureCastScreen(
 
     fun stopAmbientMode() {
         val device = playingDevice
-        ambientJob?.cancel()
+        val activeJob = ambientJob
+        activeJob?.cancel()
         ambientJob = null
         ambientActive = false
         ambientPaused = false
-        if (device != null) {
-            scope.launch {
+        scope.launch {
+            // Wait for any in-flight SetAVTransportURI/Play request to finish before
+            // issuing Stop, otherwise a late Play can restart the presentation.
+            activeJob?.join()
+            if (device != null) {
                 runCatching { controller.stop(device) }
-                PureCastPlaybackService.stop(appContext)
-                playingDevice = null
-                playingFile = null
-                playingTitle = null
-                browserUrl = null
-                transportInfo = null
-                positionInfo = null
-                status = "Ambient prezentace byla ukončena."
             }
-        } else {
             PureCastPlaybackService.stop(appContext)
-            status = "Automatická prezentace byla ukončena."
+            playingDevice = null
+            playingFile = null
+            playingTitle = null
+            browserUrl = null
+            transportInfo = null
+            positionInfo = null
+            status = "Ambient prezentace byla ukončena."
         }
     }
 
@@ -690,13 +706,51 @@ private fun PureCastScreen(
     }
 
     suspend fun waitForAmbientVideo(device: DlnaDevice, media: MediaFile): Boolean {
+        // Read duration from the original local file. Older TV renderers may report
+        // PLAYING but omit TrackDuration and never send a final STOPPED state.
+        val localDurationMillis = withContext(Dispatchers.IO) {
+            MediaInspector.inspect(appContext, media)?.durationMillis?.takeIf { it > 0L }
+        }
         var playbackWasObserved = false
         var consecutiveFailures = 0
         var pollCount = 0
+        var activeElapsedMillis = 0L
+        var lastTick = SystemClock.elapsedRealtime()
+        var nextPollAt = lastTick
+        var latestState: String? = null
         status = "Přehrávám video v prezentaci: ${media.displayName}"
+
         while (true) {
-            while (ambientPaused) delay(200L)
-            delay(1_500L)
+            if (ambientPaused) {
+                delay(200L)
+                // Time spent paused must never count toward the video's duration.
+                lastTick = SystemClock.elapsedRealtime()
+                continue
+            }
+
+            delay(200L)
+            val now = SystemClock.elapsedRealtime()
+            activeElapsedMillis = AmbientPresentationPlan.accumulateActiveTime(
+                currentMillis = activeElapsedMillis,
+                elapsedSinceLastTickMillis = now - lastTick,
+                isPaused = ambientPaused
+            )
+            lastTick = now
+
+            if (now < nextPollAt) {
+                if (AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                        activeElapsedMillis = activeElapsedMillis,
+                        localDurationMillis = localDurationMillis,
+                        playbackWasObserved = playbackWasObserved,
+                        isPaused = ambientPaused
+                    )
+                ) {
+                    status = "Video dokončeno podle délky originálního souboru."
+                    return true
+                }
+                continue
+            }
+            nextPollAt = now + AMBIENT_STATUS_POLL_INTERVAL_MS
             pollCount += 1
 
             val position = try {
@@ -718,17 +772,33 @@ private fun PureCastScreen(
                 null
             }
 
-            val state = transport?.state?.trim()?.uppercase()
-            if (state == "PLAYING" || state == "PAUSED_PLAYBACK") {
+            latestState = transport?.state?.trim()?.uppercase() ?: latestState
+            if (AmbientVideoCompletionPolicy.hasObservedPlayback(
+                    transportState = latestState,
+                    positionSeconds = position?.positionSeconds
+                )
+            ) {
                 playbackWasObserved = true
             }
+
             if (AmbientVideoCompletionPolicy.isComplete(
                     positionSeconds = position?.positionSeconds,
                     durationSeconds = position?.durationSeconds,
-                    transportState = state,
+                    transportState = latestState,
                     playbackWasObserved = playbackWasObserved
                 )
             ) {
+                return true
+            }
+
+            if (AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                    activeElapsedMillis = activeElapsedMillis,
+                    localDurationMillis = localDurationMillis,
+                    playbackWasObserved = playbackWasObserved,
+                    isPaused = ambientPaused
+                )
+            ) {
+                status = "Video dokončeno podle délky originálního souboru."
                 return true
             }
 
@@ -744,7 +814,7 @@ private fun PureCastScreen(
             }
             if (pollCount >= MAX_AMBIENT_VIDEO_START_POLLS &&
                 !playbackWasObserved &&
-                state != "TRANSITIONING" &&
+                latestState != "TRANSITIONING" &&
                 position?.positionSeconds == null
             ) {
                 isError = true
@@ -753,6 +823,7 @@ private fun PureCastScreen(
             }
         }
     }
+
 
     fun startAmbientOnDlna() {
         val media = selectedFiles.filter {
@@ -774,39 +845,51 @@ private fun PureCastScreen(
         ambientPaused = false
         ambientActive = true
         selectedTab = PureCastTab.PLAYBACK
-        val intervalMillis = (ambientIntervalSeconds * 1_000f).toLong().coerceIn(3_000L, 60_000L)
+        val intervalMillis = AmbientPresentationPlan.intervalMillis(ambientIntervalSeconds)
         val repeat = ambientRepeat
         val shuffle = ambientShuffle
         ambientJob = scope.launch {
             try {
-                var order = if (shuffle) media.indices.shuffled() else media.indices.toList()
+                var order = AmbientPresentationPlan.initialOrder(media.size, shuffle)
                 var position = 0
                 while (true) {
                     while (ambientPaused) delay(200L)
                     val item = media[order[position]]
-                    if (!playOnNow(device, item)) break
+                    if (!playOnNow(device, item, waitForImageDelivery = item.isImage)) break
 
                     val completed = if (item.isVideo) {
                         waitForAmbientVideo(device, item)
                     } else {
-                        var remaining = intervalMillis
-                        while (remaining > 0L) {
-                            while (ambientPaused) delay(200L)
-                            val step = minOf(remaining, 250L)
-                            delay(step)
-                            if (!ambientPaused) remaining -= step
+                        var activeElapsedMillis = 0L
+                        var lastTick = SystemClock.elapsedRealtime()
+                        while (activeElapsedMillis < intervalMillis) {
+                            delay(200L)
+                            val now = SystemClock.elapsedRealtime()
+                            activeElapsedMillis = AmbientPresentationPlan.accumulateActiveTime(
+                                currentMillis = activeElapsedMillis,
+                                elapsedSinceLastTickMillis = now - lastTick,
+                                isPaused = ambientPaused
+                            )
+                            lastTick = now
                         }
                         true
                     }
                     if (!completed) break
 
-                    if (position == order.lastIndex) {
-                        if (!repeat) break
-                        order = if (shuffle) media.indices.shuffled() else media.indices.toList()
-                        position = 0
-                    } else {
-                        position += 1
+                    val previousLastIndex = order.lastOrNull()
+                    val nextPosition = AmbientPresentationPlan.nextPosition(
+                        currentPosition = position,
+                        orderSize = order.size,
+                        repeat = repeat
+                    ) ?: break
+                    if (nextPosition == 0) {
+                        order = AmbientPresentationPlan.nextOrder(
+                            itemCount = media.size,
+                            shuffle = shuffle,
+                            previousLastIndex = previousLastIndex
+                        )
                     }
+                    position = nextPosition
                 }
             } catch (_: CancellationException) {
                 // User stopped the presentation or replaced it with another media action.
@@ -901,33 +984,20 @@ private fun PureCastScreen(
             status = "Vykresluji koláž z ${photos.size} fotografií…"
             var newCollage: MediaFile? = null
             try {
+                val device = directPlaybackDevice
+                if (device == null) {
+                    isError = true
+                    status = "Pro zobrazení koláže na celé obrazovce je potřeba přímý DLNA přijímač. Televizor teď nebyl nalezen jako DLNA zařízení; znovu ho vyhledej v části Televize."
+                    return@launch
+                }
                 val collage = PhotoCollageRenderer.create(appContext, photos, collageLayout)
                 newCollage = collage
                 generatedCollageFile?.delete()
                 generatedCollageFile = collage.uri.path?.let(::File)
 
-                val device = directPlaybackDevice
-                if (device != null) {
-                    if (!playOnNow(device, collage)) {
-                        status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
-                        isError = true
-                    }
-                } else {
-                    PureCastPlaybackService.start(appContext)
-                    val server = PureCastRuntime.getMediaServer(appContext)
-                    val streamUrl = withContext(Dispatchers.IO) { server.publish(collage) }
-                    browserUrl = server.browserPlayerUrl(streamUrl)
-                    browserPairingInput = ""
-                    browserPairingError = null
-                    browserPaired = false
-                    playingDevice = null
-                    playingFile = collage
-                    playingTitle = collage.displayName
-                    playingSharedEntryId = null
-                    transportInfo = null
-                    positionInfo = null
-                    selectedTab = PureCastTab.PLAYBACK
-                    status = "Koláž je připravena. Otevři odkaz v prohlížeči televize."
+                if (!playOnNow(device, collage)) {
+                    status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
+                    isError = true
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -943,6 +1013,12 @@ private fun PureCastScreen(
     }
 
     fun prepareBrowser(file: MediaFile) {
+        // If a DLNA renderer is available, all normal playback stays on the native
+        // TV player. The browser route is only an explicit fallback when DLNA is absent.
+        directPlaybackDevice?.let { device ->
+            playOn(device, file)
+            return
+        }
         ambientJob?.cancel()
         ambientJob = null
         ambientActive = false
@@ -1360,41 +1436,34 @@ private fun PureCastScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (directPlaybackDevice == null) {
-                        Text("Vzhled prezentace", style = MaterialTheme.typography.labelLarge)
-                        AmbientDisplayStyle.values().forEach { style ->
-                            FilterChip(selected = ambientStyle == style, onClick = { ambientStyle = style }, label = { Text(style.title) })
-                        }
-                    } else {
-                        Text(
-                            "Při přímém DLNA přenosu určuje vzhled fotografie televizor. Grafické styly jsou dostupné pouze v režimu TV prohlížeče.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = ambientRepeat, onClick = { ambientRepeat = !ambientRepeat }, label = { Text("Opakovat") })
-                        FilterChip(selected = ambientShuffle, onClick = { ambientShuffle = !ambientShuffle }, label = { Text("Náhodně") })
-                    }
                     Text(
                         if (directPlaybackDevice != null) {
-                            "Fotografie se střídají přímo v televizoru přes DLNA. Video se přepne až po dokončení; televizor musí poskytovat stav nebo délku přehrávání."
+                            "Fotografie a videa se odešlou přímo do nativního DLNA přehrávače televize. Webový prohlížeč se nepoužije."
                         } else {
-                            "TV prohlížeč zobrazí fotografie a video přehraje celé. Podpora konkrétního video kodeku závisí na televizoru."
+                            "Pro prezentaci přes celou obrazovku nebyl nalezen DLNA přijímač této televize. Znovu vyhledej televizory; automatické otevření webového prohlížeče je vypnuté."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = ambientRepeat, onClick = { ambientRepeat = !ambientRepeat }, label = { Text("Opakovat") })
+                        FilterChip(selected = ambientShuffle, onClick = { ambientShuffle = !ambientShuffle }, label = { Text("Náhodně") })
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showAmbientDialog = false
-                        if (directPlaybackDevice != null) startAmbientOnDlna() else prepareAmbientBrowser()
+                        if (directPlaybackDevice != null) {
+                            startAmbientOnDlna()
+                        } else {
+                            isError = true
+                            status = "Nejdříve vyhledej DLNA přijímač televize. Prezentace se automaticky přes webový prohlížeč nespustí."
+                        }
                     },
-                    enabled = ambientMediaCount > 0 && busyLabel == null
-                ) { Text(if (directPlaybackDevice != null) "Spustit prezentaci" else "Připravit prezentaci") }
+                    enabled = ambientMediaCount > 0 && busyLabel == null && directPlaybackDevice != null
+                ) { Text("Spustit přes DLNA") }
             },
             dismissButton = { TextButton(onClick = { showAmbientDialog = false }) { Text("Zrušit") } }
         )
@@ -1600,7 +1669,7 @@ private fun PureCastScreen(
                                         found.isNotEmpty() && foundWebOs.isNotEmpty() ->
                                             "Nalezeno ${found.size} DLNA přehrávačů a ${foundWebOs.size} LG webOS televizorů."
                                         foundWebOs.isNotEmpty() ->
-                                            "Nalezeno ${foundWebOs.size} LG webOS televizorů. PureCast může otevřít TV přehrávač."
+                                            "Nalezeno ${foundWebOs.size} LG webOS televizorů, ale žádný DLNA MediaRenderer. Přímé přehrávání zatím není dostupné; zkus znovu vyhledat televizory."
                                         else -> "Nalezeno ${found.size} kompatibilních DLNA přehrávačů."
                                     }
                                     status = if (scanWarnings.isEmpty()) scanSummary
@@ -1635,7 +1704,7 @@ private fun PureCastScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("LG webOS televizory", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Po výběru PureCast otevře přehrávač na televizi automaticky. Při prvním přehrání potvrď žádost o připojení na obrazovce TV.",
+                                "PureCast nejprve použije nativní DLNA přehrávač televize. Webový prohlížeč je jen nouzová možnost, pokud DLNA přijímač není dostupný.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1754,7 +1823,10 @@ private fun PureCastScreen(
                                         if (isSelected) {
                                             StatusTag("Vybráno", MaterialTheme.colorScheme.primary)
                                         } else {
-                                            TextButton(onClick = { selectedDeviceId = device.id }) { Text("Vybrat") }
+                                            TextButton(onClick = {
+                                            selectedWebOsHost = null
+                                            selectedDeviceId = device.id
+                                        }) { Text("Vybrat") }
                                         }
                                     }
                                     Text(
@@ -2004,7 +2076,7 @@ private fun PureCastScreen(
                                         isBusy = busyLabel == file.displayName,
                                         isQueued = isQueued,
                                         canPlayDlna = directPlaybackDevice != null && busyLabel == null && file.isPlayableMedia,
-                                        canPlayBrowser = busyLabel == null && file.isPlayableMedia,
+                                        canPlayBrowser = directPlaybackDevice == null && busyLabel == null && file.isPlayableMedia,
                                         canAddToQueue = file.isPlayableMedia && !isQueued,
                                         hasSharedQueue = sharedCredentials != null,
                                         canAddToSharedQueue = sharedCredentials != null && !sharedBusy && file.isPlayableMedia,

@@ -89,4 +89,61 @@ class AmbientMediaPolicyTest {
             )
         )
     }
+    @Test
+    fun localDurationFallbackCompletesOnlyAfterObservedPlaybackAndGracePeriod() {
+        assertFalse(
+            AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                activeElapsedMillis = 30_000L,
+                localDurationMillis = 20_000L,
+                playbackWasObserved = false,
+                isPaused = false
+            )
+        )
+        assertFalse(
+            AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                activeElapsedMillis = 22_000L,
+                localDurationMillis = 20_000L,
+                playbackWasObserved = true,
+                isPaused = false
+            )
+        )
+        assertTrue(
+            AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                activeElapsedMillis = 22_500L,
+                localDurationMillis = 20_000L,
+                playbackWasObserved = true,
+                isPaused = false
+            )
+        )
+    }
+
+    @Test
+    fun localDurationFallbackDoesNotAdvanceWhilePausedOrWithoutKnownDuration() {
+        assertFalse(
+            AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                activeElapsedMillis = 60_000L,
+                localDurationMillis = 10_000L,
+                playbackWasObserved = true,
+                isPaused = true
+            )
+        )
+        assertFalse(
+            AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                activeElapsedMillis = 60_000L,
+                localDurationMillis = null,
+                playbackWasObserved = true,
+                isPaused = false
+            )
+        )
+    }
+
+    @Test
+    fun observedStateOrProgressCountsAsPlaybackEvidence() {
+        assertTrue(AmbientVideoCompletionPolicy.hasObservedPlayback("PLAYING", null))
+        assertTrue(AmbientVideoCompletionPolicy.hasObservedPlayback("PAUSED_PLAYBACK", 0L))
+        assertFalse(AmbientVideoCompletionPolicy.hasObservedPlayback("UNKNOWN", 0L))
+        assertFalse(AmbientVideoCompletionPolicy.hasObservedPlayback("STOPPED", 0L))
+        assertTrue(AmbientVideoCompletionPolicy.hasObservedPlayback("UNKNOWN", 1L))
+    }
+
 }

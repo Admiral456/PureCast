@@ -39,5 +39,29 @@ object AmbientVideoCompletionPolicy {
             transportState?.trim()?.uppercase() in completedStates
     }
 
-    private const val VIDEO_END_TOLERANCE_SECONDS = 0L
+    fun hasObservedPlayback(
+        transportState: String?,
+        positionSeconds: Long?
+    ): Boolean =
+        transportState?.trim()?.uppercase() in setOf("PLAYING", "PAUSED_PLAYBACK") ||
+            (positionSeconds ?: 0L) > 0L
+
+    /**
+     * Fallback for renderers that report PLAYING but omit their track duration
+     * and never transition to STOPPED. The local file duration is read from the
+     * original media on the phone; a small grace period covers renderer buffering.
+     */
+    fun isCompleteByLocalDuration(
+        activeElapsedMillis: Long,
+        localDurationMillis: Long?,
+        playbackWasObserved: Boolean,
+        isPaused: Boolean
+    ): Boolean {
+        if (!playbackWasObserved || isPaused || activeElapsedMillis < 0L) return false
+        val duration = localDurationMillis?.takeIf { it > 0L } ?: return false
+        return activeElapsedMillis >= duration + LOCAL_DURATION_END_GRACE_MILLIS
+    }
+
+    private const val VIDEO_END_TOLERANCE_SECONDS = 1L
+    private const val LOCAL_DURATION_END_GRACE_MILLIS = 2_500L
 }

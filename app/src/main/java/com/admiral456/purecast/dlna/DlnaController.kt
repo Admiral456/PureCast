@@ -7,7 +7,6 @@ import com.admiral456.purecast.media.MediaFile
 import com.admiral456.purecast.media.ImageFormatCatalog
 import java.net.HttpURLConnection
 import java.net.URL
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -41,11 +40,16 @@ object UpnpTime {
 
 class DlnaController(private val context: Context? = null) {
     suspend fun play(device: DlnaDevice, mediaUrl: String, media: MediaFile) =
-        play(device, mediaUrl, media.displayName, media.mimeType)
+        play(device, mediaUrl, media.displayName, media.mimeType, media.sizeBytes)
 
-    suspend fun play(device: DlnaDevice, mediaUrl: String, title: String, mimeType: String) =
-        withContext(Dispatchers.IO) {
-            val didl = didlMetadata(title, mimeType, mediaUrl)
+    suspend fun play(
+        device: DlnaDevice,
+        mediaUrl: String,
+        title: String,
+        mimeType: String,
+        sizeBytes: Long? = null
+    ) = withContext(Dispatchers.IO) {
+            val didl = didlMetadata(title, mimeType, mediaUrl, sizeBytes)
             postAction(device, "SetAVTransportURI",
                 "<InstanceID>0</InstanceID><CurrentURI>${xmlEscape(mediaUrl)}</CurrentURI>" +
                 "<CurrentURIMetaData>${xmlEscape(didl)}</CurrentURIMetaData>")
@@ -73,14 +77,7 @@ class DlnaController(private val context: Context? = null) {
 
     suspend fun getPositionInfo(device: DlnaDevice): DlnaPositionInfo = withContext(Dispatchers.IO) {
         val response = postAction(device, "GetPositionInfo", "<InstanceID>0</InstanceID>")
-        val document = secureDocumentFactory().newDocumentBuilder()
-            .parse(response.byteInputStream(Charsets.UTF_8))
-        val position = document.getElementsByTagName("RelTime").item(0)?.textContent
-        val duration = document.getElementsByTagName("TrackDuration").item(0)?.textContent
-        DlnaPositionInfo(
-            positionSeconds = UpnpTime.parseSeconds(position),
-            durationSeconds = UpnpTime.parseSeconds(duration)
-        )
+        UpnpResponseParser.positionInfo(response)
     }
 
     suspend fun getSinkProtocolInfo(device: DlnaDevice): List<String>? = withContext(Dispatchers.IO) {
@@ -93,39 +90,36 @@ class DlnaController(private val context: Context? = null) {
             controlUrl = controlUrl,
             serviceType = serviceType
         )
-        val document = secureDocumentFactory().newDocumentBuilder()
-            .parse(response.byteInputStream(Charsets.UTF_8))
-        val sink = document.getElementsByTagName("Sink").item(0)?.textContent.orEmpty()
-        sink.split(',').map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { null }
+        UpnpResponseParser.sinkProtocolInfo(response)
     }
 
     suspend fun getTransportInfo(device: DlnaDevice): DlnaTransportInfo = withContext(Dispatchers.IO) {
         val response = postAction(device, "GetTransportInfo", "<InstanceID>0</InstanceID>")
-        val factory = secureDocumentFactory()
-        val document = factory.newDocumentBuilder().parse(response.byteInputStream(Charsets.UTF_8))
-        val state = document.getElementsByTagName("CurrentTransportState")
-            .item(0)?.textContent?.trim().orEmpty().ifBlank { "UNKNOWN" }
-        val status = document.getElementsByTagName("CurrentTransportStatus")
-            .item(0)?.textContent?.trim().orEmpty().ifBlank { "UNKNOWN" }
-        DlnaTransportInfo(state, status)
+        UpnpResponseParser.transportInfo(response)
     }
 
-    private fun didlMetadata(media: MediaFile, mediaUrl: String): String =
-        didlMetadata(media.displayName, media.mimeType, mediaUrl)
-
-    private fun didlMetadata(title: String, mimeType: String, mediaUrl: String): String {
+    private fun didlMetadata(title: String, mimeType: String, mediaUrl: String, sizeBytes: Long?): String {
         val upnpClass = if (ImageFormatCatalog.isImageMimeType(mimeType)) {
             "object.item.imageItem.photo"
         } else {
             "object.item.videoItem"
         }
+        val sizeAttribute = sizeBytes
+            ?.takeIf { it >= 0L }
+            ?.let { " size=\"$it\"" }
+            .orEmpty()
+        // Advertise byte-range support and an original (not transcoded) resource.
+        // Some TV renderers are stricter when the DLNA flags are omitted.
+        val protocolInfo = "http-get:*:${xmlEscape(mimeType)}:" +
+            "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
         return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
-            "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">" +
+            "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" " +
+            "xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\">" +
             "<item id=\"0\" parentID=\"-1\" restricted=\"1\">" +
             "<dc:title>${xmlEscape(title)}</dc:title>" +
             "<upnp:class>$upnpClass</upnp:class>" +
-            "<res protocolInfo=\"http-get:*:${xmlEscape(mimeType)}:DLNA.ORG_OP=01;DLNA.ORG_CI=0\">" +
+            "<res protocolInfo=\"$protocolInfo\"$sizeAttribute>" +
             "${xmlEscape(mediaUrl)}</res></item></DIDL-Lite>"
     }
 
@@ -185,15 +179,6 @@ class DlnaController(private val context: Context? = null) {
             connection.disconnect()
         }
     }
-
-    private fun secureDocumentFactory(): DocumentBuilderFactory =
-        DocumentBuilderFactory.newInstance().apply {
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            isXIncludeAware = false
-            isExpandEntityReferences = false
-        }
 
     private fun xmlEscape(value: String): String =
         value.replace("&", "&amp;").replace("<", "&lt;")
