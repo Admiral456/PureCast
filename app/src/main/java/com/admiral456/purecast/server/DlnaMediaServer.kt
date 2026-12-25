@@ -22,7 +22,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
-import java.net.URL
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
@@ -751,8 +750,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         }
     }
 
-    private fun deviceLocation(): String =
-        "${httpBaseUrl ?: return ""}$DEVICE_DESCRIPTION_PATH"
+    private fun deviceLocation(): String = (httpBaseUrl ?: return "") + DEVICE_DESCRIPTION_PATH
 
     private fun serverHeader(): String =
         "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/0.41.0"
