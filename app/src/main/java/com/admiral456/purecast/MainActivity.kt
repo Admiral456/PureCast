@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -97,6 +98,8 @@ import com.admiral456.purecast.dlna.UpnpTime
 import com.admiral456.purecast.webos.WebOsController
 import com.admiral456.purecast.webos.WebOsTv
 import com.admiral456.purecast.media.MediaFile
+import com.admiral456.purecast.media.MediaInspector
+import com.admiral456.purecast.media.AmbientPresentationPlan
 import com.admiral456.purecast.media.MediaImportPolicy
 import com.admiral456.purecast.media.MediaGalleryTile
 import com.admiral456.purecast.media.MediaKindFilter
@@ -691,13 +694,49 @@ private fun PureCastScreen(
     }
 
     suspend fun waitForAmbientVideo(device: DlnaDevice, media: MediaFile): Boolean {
+        // Read duration from the original local file. Older TV renderers may report
+        // PLAYING but omit TrackDuration and never send a final STOPPED state.
+        val localDurationMillis = withContext(Dispatchers.IO) {
+            MediaInspector.inspect(appContext, media)?.durationMillis?.takeIf { it > 0L }
+        }
         var playbackWasObserved = false
         var consecutiveFailures = 0
         var pollCount = 0
+        var activeElapsedMillis = 0L
+        var lastTick = SystemClock.elapsedRealtime()
+        var nextPollAt = lastTick
+        var latestState: String? = null
         status = "Přehrávám video v prezentaci: ${media.displayName}"
+
         while (true) {
-            while (ambientPaused) delay(200L)
-            delay(1_500L)
+            if (ambientPaused) {
+                delay(200L)
+                // Time spent paused must never count toward the video's duration.
+                lastTick = SystemClock.elapsedRealtime()
+                continue
+            }
+
+            delay(200L)
+            val now = SystemClock.elapsedRealtime()
+            if (!ambientPaused) {
+                activeElapsedMillis += (now - lastTick).coerceAtLeast(0L)
+            }
+            lastTick = now
+
+            if (now < nextPollAt) {
+                if (AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                        activeElapsedMillis = activeElapsedMillis,
+                        localDurationMillis = localDurationMillis,
+                        playbackWasObserved = playbackWasObserved,
+                        isPaused = ambientPaused
+                    )
+                ) {
+                    status = "Video dokončeno podle délky originálního souboru."
+                    return true
+                }
+                continue
+            }
+            nextPollAt = now + AMBIENT_STATUS_POLL_INTERVAL_MS
             pollCount += 1
 
             val position = try {
@@ -719,17 +758,31 @@ private fun PureCastScreen(
                 null
             }
 
-            val state = transport?.state?.trim()?.uppercase()
-            if (state == "PLAYING" || state == "PAUSED_PLAYBACK") {
+            latestState = transport?.state?.trim()?.uppercase() ?: latestState
+            if (latestState == "PLAYING" || latestState == "PAUSED_PLAYBACK" ||
+                (position?.positionSeconds ?: 0L) > 0L
+            ) {
                 playbackWasObserved = true
             }
+
             if (AmbientVideoCompletionPolicy.isComplete(
                     positionSeconds = position?.positionSeconds,
                     durationSeconds = position?.durationSeconds,
-                    transportState = state,
+                    transportState = latestState,
                     playbackWasObserved = playbackWasObserved
                 )
             ) {
+                return true
+            }
+
+            if (AmbientVideoCompletionPolicy.isCompleteByLocalDuration(
+                    activeElapsedMillis = activeElapsedMillis,
+                    localDurationMillis = localDurationMillis,
+                    playbackWasObserved = playbackWasObserved,
+                    isPaused = ambientPaused
+                )
+            ) {
+                status = "Video dokončeno podle délky originálního souboru."
                 return true
             }
 
@@ -745,7 +798,7 @@ private fun PureCastScreen(
             }
             if (pollCount >= MAX_AMBIENT_VIDEO_START_POLLS &&
                 !playbackWasObserved &&
-                state != "TRANSITIONING" &&
+                latestState != "TRANSITIONING" &&
                 position?.positionSeconds == null
             ) {
                 isError = true
@@ -753,6 +806,10 @@ private fun PureCastScreen(
                 return false
             }
         }
+    }
+
+    private companion object {
+        const val AMBIENT_STATUS_POLL_INTERVAL_MS = 1_500L
     }
 
     fun startAmbientOnDlna() {
@@ -775,12 +832,12 @@ private fun PureCastScreen(
         ambientPaused = false
         ambientActive = true
         selectedTab = PureCastTab.PLAYBACK
-        val intervalMillis = (ambientIntervalSeconds * 1_000f).toLong().coerceIn(3_000L, 60_000L)
+        val intervalMillis = AmbientPresentationPlan.intervalMillis(ambientIntervalSeconds)
         val repeat = ambientRepeat
         val shuffle = ambientShuffle
         ambientJob = scope.launch {
             try {
-                var order = if (shuffle) media.indices.shuffled() else media.indices.toList()
+                var order = AmbientPresentationPlan.initialOrder(media.size, shuffle)
                 var position = 0
                 while (true) {
                     while (ambientPaused) delay(200L)
@@ -790,24 +847,37 @@ private fun PureCastScreen(
                     val completed = if (item.isVideo) {
                         waitForAmbientVideo(device, item)
                     } else {
-                        var remaining = intervalMillis
-                        while (remaining > 0L) {
-                            while (ambientPaused) delay(200L)
-                            val step = minOf(remaining, 250L)
-                            delay(step)
-                            if (!ambientPaused) remaining -= step
+                        var activeElapsedMillis = 0L
+                        var lastTick = SystemClock.elapsedRealtime()
+                        while (activeElapsedMillis < intervalMillis) {
+                            delay(200L)
+                            val now = SystemClock.elapsedRealtime()
+                            if (ambientPaused) {
+                                // Exclude the whole paused interval from the photo timer.
+                                lastTick = now
+                            } else {
+                                activeElapsedMillis += (now - lastTick).coerceAtLeast(0L)
+                                lastTick = now
+                            }
                         }
                         true
                     }
                     if (!completed) break
 
-                    if (position == order.lastIndex) {
-                        if (!repeat) break
-                        order = if (shuffle) media.indices.shuffled() else media.indices.toList()
-                        position = 0
-                    } else {
-                        position += 1
+                    val previousLastIndex = order.lastOrNull()
+                    val nextPosition = AmbientPresentationPlan.nextPosition(
+                        currentPosition = position,
+                        orderSize = order.size,
+                        repeat = repeat
+                    ) ?: break
+                    if (nextPosition == 0) {
+                        order = AmbientPresentationPlan.nextOrder(
+                            itemCount = media.size,
+                            shuffle = shuffle,
+                            previousLastIndex = previousLastIndex
+                        )
                     }
+                    position = nextPosition
                 }
             } catch (_: CancellationException) {
                 // User stopped the presentation or replaced it with another media action.
@@ -1741,7 +1811,10 @@ private fun PureCastScreen(
                                         if (isSelected) {
                                             StatusTag("Vybráno", MaterialTheme.colorScheme.primary)
                                         } else {
-                                            TextButton(onClick = { selectedDeviceId = device.id }) { Text("Vybrat") }
+                                            TextButton(onClick = {
+                                            selectedWebOsHost = null
+                                            selectedDeviceId = device.id
+                                        }) { Text("Vybrat") }
                                         }
                                     }
                                     Text(
