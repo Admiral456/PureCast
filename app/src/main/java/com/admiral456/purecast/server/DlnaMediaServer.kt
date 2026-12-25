@@ -750,7 +750,10 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         }
     }
 
-    private fun deviceLocation(): String = (httpBaseUrl ?: return "") + DEVICE_DESCRIPTION_PATH
+    private fun deviceLocation(): String {
+        val base = httpBaseUrl ?: return ""
+        return base + DEVICE_DESCRIPTION_PATH
+    }
 
     private fun serverHeader(): String =
         "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/0.41.0"
