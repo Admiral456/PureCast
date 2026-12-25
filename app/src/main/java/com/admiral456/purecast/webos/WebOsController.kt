@@ -25,6 +25,11 @@ import java.net.InetAddress
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
+data class WebOsMediaViewerSession(
+    val appId: String?,
+    val sessionId: String?
+)
+
 /**
  * Discovers and controls LG webOS televisions over the local network.
  *
@@ -137,15 +142,79 @@ class WebOsController(context: Context) {
         }
 
     /**
-     * Opens the PureCast player URL on the TV. If this is the first connection,
-     * a webOS approval prompt is shown and the function waits for the user to accept it.
+     * Opens the PureCast player URL on the TV. Kept only as a compatibility fallback.
      */
-    suspend fun openBrowser(tv: WebOsTv, playerUrl: String) = withContext(Dispatchers.IO) {
+    suspend fun openBrowser(tv: WebOsTv, playerUrl: String) {
         val uri = runCatching { URI(playerUrl) }.getOrNull()
-        require(uri != null && uri.scheme.equals("http", ignoreCase = true) && !uri.host.isNullOrBlank()) {
+        require(
+            uri != null &&
+                uri.scheme.equals("http", ignoreCase = true) &&
+                !uri.host.isNullOrBlank() &&
+                uri.userInfo == null
+        ) {
             "Adresa přehrávače není platná lokální HTTP adresa."
         }
+        sendSsapRequest(
+            tv = tv,
+            commandUri = OPEN_BROWSER_URI,
+            payload = JSONObject().put("target", playerUrl),
+            commandId = "purecast_open_browser"
+        )
+    }
 
+    /**
+     * Asks the TV's native Media Viewer to open a local image or video URL.
+     * This does not open the web browser or the PureCast HTML player.
+     */
+    suspend fun openMediaViewer(
+        tv: WebOsTv,
+        mediaUrl: String,
+        title: String,
+        mimeType: String,
+        loop: Boolean = false
+    ): WebOsMediaViewerSession {
+        require(WebOsMediaViewerPolicy.isAllowedMediaUrl(mediaUrl, mimeType)) {
+            "LG Media Viewer přijímá pouze fotografie a videa z místní sítě PureCast."
+        }
+        val payload = JSONObject()
+            .put("target", mediaUrl)
+            .put("title", title.take(240))
+            .put("description", "Přehráváno pomocí PureCast")
+            .put("mimeType", mimeType.substringBefore(';').trim().lowercase())
+            .put("loop", loop)
+        val response = sendSsapRequest(
+            tv = tv,
+            commandUri = MEDIA_VIEWER_OPEN_URI,
+            payload = payload,
+            commandId = "purecast_open_media_viewer"
+        )
+        return WebOsMediaViewerSession(
+            appId = response.optString("id").takeIf { it.isNotBlank() },
+            sessionId = response.optString("sessionId").takeIf { it.isNotBlank() }
+        )
+    }
+
+    suspend fun closeMediaViewer(tv: WebOsTv, sessionId: String) {
+        require(sessionId.isNotBlank()) { "Televizor neposkytl ID relace Media Vieweru." }
+        sendSsapRequest(
+            tv = tv,
+            commandUri = MEDIA_VIEWER_CLOSE_URI,
+            payload = JSONObject().put("sessionId", sessionId),
+            commandId = "purecast_close_media_viewer"
+        )
+    }
+
+    /**
+     * Opens one authenticated SSAP websocket, reuses the saved pairing key and
+     * waits for the actual command response. The URL and payload are chosen by
+     * the caller; no browser-specific behavior is hidden in this transport.
+     */
+    private suspend fun sendSsapRequest(
+        tv: WebOsTv,
+        commandUri: String,
+        payload: JSONObject,
+        commandId: String
+    ): JSONObject = withContext(Dispatchers.IO) {
         val tvAddress = runCatching { InetAddress.getByName(tv.host) }.getOrNull()
         val wifiNetwork = tvAddress?.let { WifiNetworkResolver.networkForAddress(appContext, it) }
             ?: WifiNetworkResolver.activeWifiNetwork(appContext)
@@ -178,7 +247,7 @@ class WebOsController(context: Context) {
 
         var webSocket: WebSocket? = null
         try {
-            val request = Request.Builder().url("ws://${tv.host}:$WEBSOCKET_PORT").build()
+            val request = Request.Builder().url("ws://\${tv.host}:$WEBSOCKET_PORT").build()
             val socket = client.newWebSocket(request, listener)
             webSocket = socket
             withTimeout(10_000L) { opened.await() }
@@ -186,7 +255,9 @@ class WebOsController(context: Context) {
             val savedKey = preferences.getString(keyFor(tv), null)
             socket.send(registrationMessage(savedKey).toString())
 
-            val clientKey = withTimeout(if (savedKey.isNullOrBlank()) FIRST_PAIR_TIMEOUT_MS else REGISTER_TIMEOUT_MS) {
+            val clientKey = withTimeout(
+                if (savedKey.isNullOrBlank()) FIRST_PAIR_TIMEOUT_MS else REGISTER_TIMEOUT_MS
+            ) {
                 while (true) {
                     val message = JSONObject(incoming.receive())
                     when (message.optString("type")) {
@@ -199,8 +270,7 @@ class WebOsController(context: Context) {
                             return@withTimeout newKey
                         }
                         "response" -> {
-                            // An unpaired TV announces PROMPT and then waits for approval on screen.
-                            // The registered message arrives after the user accepts.
+                            // On first use the TV sends PROMPT and waits for user approval.
                         }
                         "error" -> throw IllegalStateException(
                             message.optString("error").ifBlank { "LG televize odmítla připojení." }
@@ -212,14 +282,13 @@ class WebOsController(context: Context) {
             }
             preferences.edit().putString(keyFor(tv), clientKey).apply()
 
-            val commandId = "purecast_open_browser"
             val command = JSONObject()
                 .put("type", "request")
                 .put("id", commandId)
-                .put("uri", OPEN_BROWSER_URI)
-                .put("payload", JSONObject().put("target", playerUrl))
+                .put("uri", commandUri)
+                .put("payload", payload)
             check(socket.send(command.toString())) {
-                "Příkaz k otevření přehrávače se nepodařilo odeslat."
+                "Příkaz \${commandUri.removePrefix("ssap://")} se nepodařilo odeslat do LG televize."
             }
 
             withTimeout(COMMAND_TIMEOUT_MS) {
@@ -228,17 +297,20 @@ class WebOsController(context: Context) {
                     if (message.optString("id") != commandId) continue
                     if (message.optString("type") == "error") {
                         throw IllegalStateException(
-                            message.optString("error").ifBlank { "LG televize odmítla otevřít přehrávač." }
+                            message.optString("error").ifBlank { "LG televize odmítla příkaz." }
                         )
                     }
-                    val payload = message.optJSONObject("payload")
-                    if (payload?.has("returnValue") == true && !payload.optBoolean("returnValue")) {
+                    val responsePayload = message.optJSONObject("payload") ?: JSONObject()
+                    if (responsePayload.has("returnValue") && !responsePayload.optBoolean("returnValue")) {
                         throw IllegalStateException(
-                            payload.optString("errorText").ifBlank { "LG televize nemohla otevřít přehrávač." }
+                            responsePayload.optString("errorText")
+                                .ifBlank { "LG televize nemohla spustit nativní přehrávač." }
                         )
                     }
-                    return@withTimeout
+                    return@withTimeout responsePayload
                 }
+                @Suppress("UNREACHABLE_CODE")
+                JSONObject()
             }
         } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
             throw IllegalStateException(
@@ -246,7 +318,7 @@ class WebOsController(context: Context) {
                 error
             )
         } finally {
-            webSocket?.close(1000, "PureCast playback request complete")
+            webSocket?.close(1000, "PureCast SSAP request complete")
             incoming.close()
             client.connectionPool.evictAll()
             client.dispatcher.executorService.shutdown()
@@ -293,6 +365,8 @@ class WebOsController(context: Context) {
         private const val SSDP_TARGET = WebOsDiscoveryPolicy.SSDP_TARGET
         private const val WEBSOCKET_PORT = 3000
         private const val OPEN_BROWSER_URI = "ssap://system.launcher/open"
+        private const val MEDIA_VIEWER_OPEN_URI = "ssap://media.viewer/open"
+        private const val MEDIA_VIEWER_CLOSE_URI = "ssap://media.viewer/close"
         private const val APP_VERSION = "0.29.0"
         private const val DEFAULT_DISCOVERY_TIMEOUT_MS = 4_000L
         private const val REGISTER_TIMEOUT_MS = 12_000L
