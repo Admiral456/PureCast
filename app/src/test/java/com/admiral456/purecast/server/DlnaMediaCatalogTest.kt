@@ -52,7 +52,7 @@ class DlnaMediaCatalogTest {
     @Test
     fun browseSupportsPaginationAndMetadata() {
         val secondPhoto = entries.first().copy(id = "photo_2", title = "Zahrada.jpg")
-        val photoEntries = entries.first() + secondPhoto
+        val photoEntries = listOf(entries.first(), secondPhoto)
         val page = DlnaMediaCatalog.browse(photoEntries, "photos", "BrowseDirectChildren", 1, 1, "")!!
         assertEquals(1, page.numberReturned)
         assertEquals(2, page.totalMatches)
