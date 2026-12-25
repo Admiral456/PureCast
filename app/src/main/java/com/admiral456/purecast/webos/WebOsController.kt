@@ -101,11 +101,12 @@ class WebOsController(context: Context) {
                     repeat(2) { round ->
                         targets.forEach { target ->
                             val request = (
-                                "M-SEARCH * HTTP/1.1\\r\\n" +
-                                    "HOST: $SSDP_MULTICAST_ADDRESS:1900\\r\\n" +
-                                    "MAN: \\"ssdp:discover\\"\\r\\n" +
-                                    "MX: 2\\r\\n" +
-                                    "ST: $target\\r\\n\\r\\n"
+                                "M-SEARCH * HTTP/1.1\r\n" +
+                                    "HOST: $SSDP_MULTICAST_ADDRESS:1900\r\n" +
+                                    "MAN: \"ssdp:discover\"\r\n" +
+                                    "MX: 2\r\n" +
+                                    "ST: $target\r\n\r\n"
+                                ).toByteArray(Charsets.UTF_8)
                                 ).toByteArray(Charsets.UTF_8)
                             socket.send(DatagramPacket(request, request.size, destination, SSDP_PORT))
                         }
