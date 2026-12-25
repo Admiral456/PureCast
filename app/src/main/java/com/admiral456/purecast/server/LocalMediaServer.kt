@@ -340,9 +340,19 @@ class LocalMediaServer(private val context: Context) : Closeable {
                     .append("Content-Type: ").append(safeContentType(published.media.mimeType)).append("\r\n")
                     .append("Content-Disposition: inline\r\n")
                     .append("Accept-Ranges: ").append(if (totalLength > 0L) "bytes" else "none").append("\r\n")
+                    .append(
+                        "transferMode.dlna.org: " +
+                            (if (published.media.isImage) "Interactive" else "Streaming") + "\r\n"
+                    )
                     .append("Cache-Control: no-store\r\n")
                     .append("X-Content-Type-Options: nosniff\r\n")
                     .append("Connection: close\r\n")
+                if (headers["getcontentfeatures.dlna.org"]?.trim() == "1") {
+                    response.append(
+                        "contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;" +
+                            "DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n"
+                    )
+                }
                 if (contentLength >= 0L) {
                     response.append("Content-Length: ").append(contentLength).append("\r\n")
                 }
