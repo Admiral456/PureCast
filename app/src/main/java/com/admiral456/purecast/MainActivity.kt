@@ -653,25 +653,26 @@ private fun PureCastScreen(
 
     fun stopAmbientMode() {
         val device = playingDevice
-        ambientJob?.cancel()
+        val activeJob = ambientJob
+        activeJob?.cancel()
         ambientJob = null
         ambientActive = false
         ambientPaused = false
-        if (device != null) {
-            scope.launch {
+        scope.launch {
+            // Wait for any in-flight SetAVTransportURI/Play request to finish before
+            // issuing Stop, otherwise a late Play can restart the presentation.
+            activeJob?.join()
+            if (device != null) {
                 runCatching { controller.stop(device) }
-                PureCastPlaybackService.stop(appContext)
-                playingDevice = null
-                playingFile = null
-                playingTitle = null
-                browserUrl = null
-                transportInfo = null
-                positionInfo = null
-                status = "Ambient prezentace byla ukončena."
             }
-        } else {
             PureCastPlaybackService.stop(appContext)
-            status = "Automatická prezentace byla ukončena."
+            playingDevice = null
+            playingFile = null
+            playingTitle = null
+            browserUrl = null
+            transportInfo = null
+            positionInfo = null
+            status = "Ambient prezentace byla ukončena."
         }
     }
 
