@@ -1571,8 +1571,12 @@ private fun PureCastScreen(
                                 isError = false
                                 status = "Prohledávám síť: DLNA a LG webOS…"
                                 try {
-                                    val found = discovery.discover()
-                                    val foundWebOs = webOsController.discover()
+                                    // Keep the discovery paths independent: a DLNA scan error must not
+                                    // prevent the LG webOS second-screen scan from finding the same TV.
+                                    val dlnaResult = runCatching { discovery.discover() }
+                                    val webOsResult = runCatching { webOsController.discover() }
+                                    val found = dlnaResult.getOrDefault(emptyList())
+                                    val foundWebOs = webOsResult.getOrDefault(emptyList())
                                     savedTvs = SavedTvLogic.refreshProfiles(savedTvs, found)
                                     savedTvStore.save(savedTvs)
                                     devices = found
@@ -1585,15 +1589,22 @@ private fun PureCastScreen(
                                         found,
                                         savedTvs
                                     )
-                                    status = when {
+                                    val scanWarnings = listOfNotNull(
+                                        dlnaResult.exceptionOrNull()?.message?.let { "DLNA: $it" },
+                                        webOsResult.exceptionOrNull()?.message?.let { "LG webOS: $it" }
+                                    )
+                                    isError = found.isEmpty() && foundWebOs.isEmpty()
+                                    val scanSummary = when {
                                         found.isEmpty() && foundWebOs.isEmpty() ->
-                                            "Nenalezen žádný kompatibilní televizor. Zkontroluj stejnou Wi-Fi a povolení vyhledávání zařízení v routeru."
+                                            "Nenalezen žádný televizor. Zkontroluj, že je TV zapnutá a obě zařízení jsou ve stejné místní Wi-Fi síti."
                                         found.isNotEmpty() && foundWebOs.isNotEmpty() ->
                                             "Nalezeno ${found.size} DLNA přehrávačů a ${foundWebOs.size} LG webOS televizorů."
                                         foundWebOs.isNotEmpty() ->
-                                            "Nalezeno ${foundWebOs.size} LG webOS televizorů. PureCast jim může přehrávač otevřít automaticky."
+                                            "Nalezeno ${foundWebOs.size} LG webOS televizorů. PureCast může otevřít TV přehrávač."
                                         else -> "Nalezeno ${found.size} kompatibilních DLNA přehrávačů."
                                     }
+                                    status = if (scanWarnings.isEmpty()) scanSummary
+                                    else scanSummary + "\\nČástečná chyba vyhledávání: " + scanWarnings.joinToString(" | ")
                                 } catch (error: Exception) {
                                     isError = true
                                     status = error.message ?: "Vyhledávání televizí selhalo."
