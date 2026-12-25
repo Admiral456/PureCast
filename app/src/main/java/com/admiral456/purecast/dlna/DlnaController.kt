@@ -7,7 +7,6 @@ import com.admiral456.purecast.media.MediaFile
 import com.admiral456.purecast.media.ImageFormatCatalog
 import java.net.HttpURLConnection
 import java.net.URL
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -78,14 +77,7 @@ class DlnaController(private val context: Context? = null) {
 
     suspend fun getPositionInfo(device: DlnaDevice): DlnaPositionInfo = withContext(Dispatchers.IO) {
         val response = postAction(device, "GetPositionInfo", "<InstanceID>0</InstanceID>")
-        val document = secureDocumentFactory().newDocumentBuilder()
-            .parse(response.byteInputStream(Charsets.UTF_8))
-        val position = document.getElementsByTagName("RelTime").item(0)?.textContent
-        val duration = document.getElementsByTagName("TrackDuration").item(0)?.textContent
-        DlnaPositionInfo(
-            positionSeconds = UpnpTime.parseSeconds(position),
-            durationSeconds = UpnpTime.parseSeconds(duration)
-        )
+        UpnpResponseParser.positionInfo(response)
     }
 
     suspend fun getSinkProtocolInfo(device: DlnaDevice): List<String>? = withContext(Dispatchers.IO) {
@@ -98,21 +90,12 @@ class DlnaController(private val context: Context? = null) {
             controlUrl = controlUrl,
             serviceType = serviceType
         )
-        val document = secureDocumentFactory().newDocumentBuilder()
-            .parse(response.byteInputStream(Charsets.UTF_8))
-        val sink = document.getElementsByTagName("Sink").item(0)?.textContent.orEmpty()
-        sink.split(',').map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { null }
+        UpnpResponseParser.sinkProtocolInfo(response)
     }
 
     suspend fun getTransportInfo(device: DlnaDevice): DlnaTransportInfo = withContext(Dispatchers.IO) {
         val response = postAction(device, "GetTransportInfo", "<InstanceID>0</InstanceID>")
-        val factory = secureDocumentFactory()
-        val document = factory.newDocumentBuilder().parse(response.byteInputStream(Charsets.UTF_8))
-        val state = document.getElementsByTagName("CurrentTransportState")
-            .item(0)?.textContent?.trim().orEmpty().ifBlank { "UNKNOWN" }
-        val status = document.getElementsByTagName("CurrentTransportStatus")
-            .item(0)?.textContent?.trim().orEmpty().ifBlank { "UNKNOWN" }
-        DlnaTransportInfo(state, status)
+        UpnpResponseParser.transportInfo(response)
     }
 
     private fun didlMetadata(title: String, mimeType: String, mediaUrl: String, sizeBytes: Long?): String {
@@ -196,15 +179,6 @@ class DlnaController(private val context: Context? = null) {
             connection.disconnect()
         }
     }
-
-    private fun secureDocumentFactory(): DocumentBuilderFactory =
-        DocumentBuilderFactory.newInstance().apply {
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            isXIncludeAware = false
-            isExpandEntityReferences = false
-        }
 
     private fun xmlEscape(value: String): String =
         value.replace("&", "&amp;").replace("<", "&lt;")
