@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.admiral456.purecast.device.ReceiverBrandClassifier
 import com.admiral456.purecast.device.SenderDeviceInfo
 import com.admiral456.purecast.dlna.DlnaController
+import com.admiral456.purecast.dlna.DlnaPlaybackTargetPolicy
 import com.admiral456.purecast.dlna.DlnaCompatibility
 import com.admiral456.purecast.dlna.MediaCompatibility
 import com.admiral456.purecast.dlna.DlnaDevice
@@ -311,14 +312,14 @@ private fun PureCastScreen(
 
     val activeDevice = devices.firstOrNull { it.id == selectedDeviceId }
     val selectedWebOsDevice = webOsDevices.firstOrNull { it.host == selectedWebOsHost }
-    // A selected LG webOS television can also be present in the DLNA renderer list.
-    // Prefer its native DLNA receiver so photos, slideshows and collages do not
-    // require launching the TV's web browser.
-    val directPlaybackDevice = activeDevice ?: selectedWebOsDevice?.let { webOsTv ->
-        devices.firstOrNull { device ->
-            Uri.parse(device.location).host?.equals(webOsTv.host, ignoreCase = true) == true
-        }
-    }
+    // A selected LG webOS endpoint must be paired with the MediaRenderer on the
+    // same host. Never fall back to an unrelated DLNA device: that can make the
+    // selected TV appear connected while playback is sent somewhere else.
+    val directPlaybackDevice = DlnaPlaybackTargetPolicy.select(
+        selectedWebOsHost = selectedWebOsDevice?.host,
+        selectedDlnaDevice = activeDevice,
+        discoveredDevices = devices
+    )
     DisposableEffect(groupServer) {
         onDispose { groupServer?.close() }
     }
@@ -943,6 +944,12 @@ private fun PureCastScreen(
     }
 
     fun prepareBrowser(file: MediaFile) {
+        // If a DLNA renderer is available, all normal playback stays on the native
+        // TV player. The browser route is only an explicit fallback when DLNA is absent.
+        directPlaybackDevice?.let { device ->
+            playOn(device, file)
+            return
+        }
         ambientJob?.cancel()
         ambientJob = null
         ambientActive = false
@@ -1600,7 +1607,7 @@ private fun PureCastScreen(
                                         found.isNotEmpty() && foundWebOs.isNotEmpty() ->
                                             "Nalezeno ${found.size} DLNA přehrávačů a ${foundWebOs.size} LG webOS televizorů."
                                         foundWebOs.isNotEmpty() ->
-                                            "Nalezeno ${foundWebOs.size} LG webOS televizorů. PureCast může otevřít TV přehrávač."
+                                            "Nalezeno ${foundWebOs.size} LG webOS televizorů, ale žádný DLNA MediaRenderer. Přímé přehrávání zatím není dostupné; zkus znovu vyhledat televizory."
                                         else -> "Nalezeno ${found.size} kompatibilních DLNA přehrávačů."
                                     }
                                     status = if (scanWarnings.isEmpty()) scanSummary
@@ -1635,7 +1642,7 @@ private fun PureCastScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("LG webOS televizory", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Po výběru PureCast otevře přehrávač na televizi automaticky. Při prvním přehrání potvrď žádost o připojení na obrazovce TV.",
+                                "PureCast nejprve použije nativní DLNA přehrávač televize. Webový prohlížeč je jen nouzová možnost, pokud DLNA přijímač není dostupný.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2004,7 +2011,7 @@ private fun PureCastScreen(
                                         isBusy = busyLabel == file.displayName,
                                         isQueued = isQueued,
                                         canPlayDlna = directPlaybackDevice != null && busyLabel == null && file.isPlayableMedia,
-                                        canPlayBrowser = busyLabel == null && file.isPlayableMedia,
+                                        canPlayBrowser = directPlaybackDevice == null && busyLabel == null && file.isPlayableMedia,
                                         canAddToQueue = file.isPlayableMedia && !isQueued,
                                         hasSharedQueue = sharedCredentials != null,
                                         canAddToSharedQueue = sharedCredentials != null && !sharedBusy && file.isPlayableMedia,
