@@ -1540,10 +1540,13 @@ private fun PureCastScreen(
                         )
                     }
                     Text(
-                        if (directPlaybackDevice != null) {
-                            "Fotografie a videa se odešlou přímo do nativního DLNA přehrávače televize. Webový prohlížeč se nepoužije."
-                        } else {
-                            "Pro prezentaci přes celou obrazovku nebyl nalezen DLNA přijímač této televize. Znovu vyhledej televizory; automatické otevření webového prohlížeče je vypnuté."
+                        when {
+                            directPlaybackDevice != null ->
+                                "Fotografie a videa se odešlou přímo do nativního DLNA přehrávače televize. Webový prohlížeč se nepoužije."
+                            selectedWebOsDevice != null ->
+                                "LG Media Viewer nyní přehrává jednotlivé soubory. Automatická prezentace přes něj zatím není podporovaná; pro prezentaci vyžaduje PureCast DLNA přijímač."
+                            else ->
+                                "Pro prezentaci přes celou obrazovku nebyl nalezen DLNA přijímač této televize. Znovu vyhledej televizory; automatické otevření webového prohlížeče je vypnuté."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1566,7 +1569,7 @@ private fun PureCastScreen(
                         }
                     },
                     enabled = ambientMediaCount > 0 && busyLabel == null && directPlaybackDevice != null
-                ) { Text("Spustit přes DLNA") }
+                ) { Text(if (directPlaybackDevice != null) "Spustit přes DLNA" else "Prezentace vyžaduje DLNA") }
             },
             dismissButton = { TextButton(onClick = { showAmbientDialog = false }) { Text("Zrušit") } }
         )
