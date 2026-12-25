@@ -1699,42 +1699,6 @@ private fun PureCastScreen(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            val displayActions = listOf(
-                                "android.settings.WIFI_DISPLAY_SETTINGS",
-                                Settings.ACTION_CAST_SETTINGS
-                            )
-                            var opened = false
-                            for (action in displayActions) {
-                                try {
-                                    context.startActivity(Intent(action))
-                                    opened = true
-                                    break
-                                } catch (_: android.content.ActivityNotFoundException) {
-                                    // Try the next system entry point exposed by this phone.
-                                } catch (_: SecurityException) {
-                                    // A manufacturer may hide or restrict its display settings.
-                                }
-                            }
-                            if (!opened) {
-                                Toast.makeText(
-                                    context,
-                                    "Tento telefon nenabízí dostupnou systémovou nabídku bezdrátového displeje ani Cast. PureCast můžeš dál používat přes DLNA nebo LG webOS.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Bezdrátový displej / Cast")
-                    }
-                    Text(
-                        "PureCast nejprve zkusí systémové nastavení bezdrátového displeje (Miracast), potom obecnou nabídku Cast. Dostupnost závisí na výrobci a telefonu; tato funkce nepřidává Miracast do zařízení, která ho nepodporují. DLNA a LG webOS fungují nezávisle.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     StatusMessage(text = status, error = isError)
                     if (webOsDevices.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
