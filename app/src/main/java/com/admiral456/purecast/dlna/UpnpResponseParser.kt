@@ -1,7 +1,6 @@
 package com.admiral456.purecast.dlna
 
 import org.w3c.dom.Document
-import org.w3c.dom.Element
 import org.w3c.dom.NodeList
 import java.io.ByteArrayInputStream
 import javax.xml.parsers.DocumentBuilderFactory
@@ -52,13 +51,6 @@ object UpnpResponseParser {
     }
 
     private fun Document.firstText(localName: String): String? {
-        val namespaced = getElementsByTagNameNS("*", localName)
-        val nodes = if (namespaced.length > 0) namespaced else getElementsByTagName(localName)
-        return nodes.firstText()
-    }
-
-    @Suppress("unused")
-    private fun Element.firstText(localName: String): String? {
         val namespaced = getElementsByTagNameNS("*", localName)
         val nodes = if (namespaced.length > 0) namespaced else getElementsByTagName(localName)
         return nodes.firstText()
