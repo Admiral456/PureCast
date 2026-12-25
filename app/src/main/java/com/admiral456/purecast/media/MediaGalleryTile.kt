@@ -188,7 +188,7 @@ fun MediaGalleryTile(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    Text("Nouzově otevřít ve webovém prohlížeči")
+                    Text("Otevřít v televizi")
                 }
             }
             TextButton(
