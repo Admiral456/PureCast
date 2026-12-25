@@ -1655,9 +1655,9 @@ private fun PureCastScreen(
                                         if (selected) StatusTag("Vybráno", MaterialTheme.colorScheme.primary)
                                         else TextButton(onClick = {
                                              selectedWebOsHost = tv.host
-                                             devices.firstOrNull { device ->
+                                             selectedDeviceId = devices.firstOrNull { device ->
                                                  Uri.parse(device.location).host?.equals(tv.host, ignoreCase = true) == true
-                                             }?.let { selectedDeviceId = it.id }
+                                             }?.id
                                          }) { Text("Vybrat") }
                                     }
                                 }
