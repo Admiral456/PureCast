@@ -1,10 +1,12 @@
 package com.admiral456.purecast.server
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import com.admiral456.purecast.media.MediaFile
 import com.admiral456.purecast.network.WifiNetworkResolver
 import com.google.zxing.BarcodeFormat
@@ -16,6 +18,7 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.File
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -298,7 +301,7 @@ class LocalMediaServer(private val context: Context) : Closeable {
             }.toMap()
 
             val asset = try {
-                context.contentResolver.openAssetFileDescriptor(published.media.uri, "r")
+                openMediaDescriptor(published.media.uri)
             } catch (_: Exception) {
                 null
             }
@@ -363,6 +366,16 @@ class LocalMediaServer(private val context: Context) : Closeable {
                 output.flush()
             }
         }
+    }
+
+    private fun openMediaDescriptor(uri: Uri): AssetFileDescriptor? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val file = uri.path?.let(::File) ?: return null
+            if (!file.isFile) return null
+            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            return AssetFileDescriptor(descriptor, 0L, file.length())
+        }
+        return context.contentResolver.openAssetFileDescriptor(uri, "r")
     }
 
     private fun writeBrowserPlayer(socket: Socket, method: String, token: String, media: MediaFile, pairingCode: String) {
