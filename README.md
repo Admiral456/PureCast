@@ -67,6 +67,20 @@ PureCast does not transcode, recompress, resize, or change the selected media. I
 - The LAN control API uses HTTP without TLS. The TV-browser pairing code confirms the open browser session, but media URLs remain bearer links. Pair only with people you trust on a private network; do not use the feature on public or untrusted Wi-Fi.
 - Shared playback is currently controlled by the host through DLNA. TV-browser playback is not remotely controlled by the shared queue.
 
+## Phone-side DLNA MediaServer
+
+PureCast can also share its currently loaded photo/video library as a UPnP AV MediaServer. This is the pull-based DLNA direction: the television discovers the phone over SSDP, browses its ContentDirectory, and requests the selected original file over local HTTP. This is separate from the existing push-based MediaRenderer playback path and from the webOS browser fallback.
+
+1. Open PureCast and load the photos/videos you want to share on the **Fotky a videa** tab.
+2. Open **Televize** and tap **Spustit DLNA MediaServer**.
+3. On an LG TV, open **Home → Konektor zařízení → Chytrý telefon → Sdílení obsahu → Kabelová síť LAN / Wi-Fi**. Other TV vendors may expose the DLNA browser under Media, Home Network, or Source.
+4. Browse the **PureCast – telefon** server and open the Fotografie or Videa folder.
+5. Stop sharing in PureCast when finished. Only the library snapshot selected at server start is shared; stop and start again after changing the selection.
+
+The server advertises UPnP rootdevice, MediaServer, ContentDirectory and ConnectionManager targets. It supports ContentDirectory Browse, paged results, metadata, SSDP alive/byebye and M-SEARCH, plus original HTTP resources with single-byte-range responses. It does not transcode or recompress files. The TV still needs to decode the actual image/video container, codec, resolution, frame rate and HDR profile.
+
+While sharing is enabled, devices on the same local network may discover the server and browse the selected library. Use a trusted home network and stop sharing when it is no longer needed. The feature has automated protocol/unit coverage but still requires physical testing on each TV model and firmware; CI success is not proof of hardware interoperability. SSDP multicast filtering between Ethernet and Wi-Fi can also prevent discovery even when both devices have addresses in the same subnet.
+
 ## Receiver interoperability
 
 - Samsung Smart TVs: try DLNA/UPnP AVTransport when exposed; otherwise use the TV web-browser route when supported by the model and browser.
