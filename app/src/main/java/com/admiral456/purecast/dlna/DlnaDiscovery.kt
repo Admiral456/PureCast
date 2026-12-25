@@ -15,7 +15,9 @@ import java.net.URL
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.w3c.dom.Document
 import org.w3c.dom.Element
+import org.w3c.dom.NodeList
 
 class DlnaDiscovery(context: Context) {
     private val appContext = context.applicationContext
@@ -46,9 +48,13 @@ class DlnaDiscovery(context: Context) {
             acquire()
         }
         val locations = linkedMapOf<String, InetAddress>()
+        // Older LG webOS builds can answer to different UPnP search targets.
         val searchTargets = listOf(
+            "upnp:rootdevice",
             "urn:schemas-upnp-org:device:MediaRenderer:1",
             "urn:schemas-upnp-org:device:MediaRenderer:2",
+            "urn:schemas-upnp-org:service:AVTransport:1",
+            "urn:schemas-upnp-org:service:ConnectionManager:1",
             "ssdp:all"
         )
 
@@ -83,15 +89,21 @@ class DlnaDiscovery(context: Context) {
                     }
                 }
                 socket.soTimeout = 300
+                socket.reuseAddress = true
                 val destination = InetAddress.getByName("239.255.255.250")
-                searchTargets.forEach { target ->
-                    val message = (
-                        "M-SEARCH * HTTP/1.1\r\n" +
-                        "HOST: 239.255.255.250:1900\r\n" +
-                        "MAN: \"ssdp:discover\"\r\n" +
-                        "MX: 2\r\nST: $target\r\n\r\n"
-                    ).toByteArray(Charsets.UTF_8)
-                    socket.send(DatagramPacket(message, message.size, destination, 1900))
+                // Repeat a short discovery burst because older TVs can miss one query
+                // while their network renderer service is waking up.
+                repeat(2) { round ->
+                    searchTargets.forEach { target ->
+                        val message = (
+                            "M-SEARCH * HTTP/1.1\r\n" +
+                            "HOST: 239.255.255.250:1900\r\n" +
+                            "MAN: \"ssdp:discover\"\r\n" +
+                            "MX: 3\r\nST: $target\r\n\r\n"
+                        ).toByteArray(Charsets.UTF_8)
+                        socket.send(DatagramPacket(message, message.size, destination, 1900))
+                    }
+                    if (round == 0) Thread.sleep(200L)
                 }
 
                 val deadline = System.currentTimeMillis() + timeoutMs
@@ -140,6 +152,7 @@ class DlnaDiscovery(context: Context) {
         return try {
             if (connection.responseCode !in 200..299) return null
             val factory = DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
                 setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
                 setFeature("http://xml.org/sax/features/external-general-entities", false)
                 setFeature("http://xml.org/sax/features/external-parameter-entities", false)
@@ -150,7 +163,7 @@ class DlnaDiscovery(context: Context) {
                 it.readBytesLimited(MAX_DEVICE_DESCRIPTION_BYTES)
             }
             val document = factory.newDocumentBuilder().parse(ByteArrayInputStream(descriptionBytes))
-            val allDevices = document.getElementsByTagName("device")
+            val allDevices = document.elementsByLocalName("device")
             var renderer: Element? = null
             for (index in 0 until allDevices.length) {
                 val candidate = allDevices.item(index) as? Element ?: continue
@@ -160,7 +173,7 @@ class DlnaDiscovery(context: Context) {
                 }
             }
             val deviceElement = renderer ?: return null
-            val services = deviceElement.getElementsByTagName("service")
+            val services = deviceElement.elementsByLocalName("service")
             var serviceType: String? = null
             var controlPath: String? = null
             var connectionManagerType: String? = null
@@ -178,8 +191,8 @@ class DlnaDiscovery(context: Context) {
                 }
             }
             if (serviceType == null || controlPath == null) return null
-            val urlBaseText = document.getElementsByTagName("URLBase")
-                .item(0)?.textContent?.trim().orEmpty()
+            val urlBaseNodes = document.elementsByLocalName("URLBase")
+            val urlBaseText = urlBaseNodes.item(0)?.textContent?.trim().orEmpty()
             val controlBase = if (urlBaseText.isNotBlank()) URL(urlBaseText) else URL(location)
             if (!DlnaUrlPolicy.isSameDeviceUrl(location, controlBase.toExternalForm())) return null
             val resolvedControlUrl = URL(controlBase, controlPath).toExternalForm()
@@ -208,8 +221,18 @@ class DlnaDiscovery(context: Context) {
         }
     }
 
+    private fun Document.elementsByLocalName(tag: String): NodeList {
+        val namespaced = getElementsByTagNameNS("*", tag)
+        return if (namespaced.length > 0) namespaced else getElementsByTagName(tag)
+    }
+
+    private fun Element.elementsByLocalName(tag: String): NodeList {
+        val namespaced = getElementsByTagNameNS("*", tag)
+        return if (namespaced.length > 0) namespaced else getElementsByTagName(tag)
+    }
+
     private fun Element.firstText(tag: String): String {
-        val nodes = getElementsByTagName(tag)
+        val nodes = elementsByLocalName(tag)
         return if (nodes.length > 0) nodes.item(0).textContent?.trim().orEmpty() else ""
     }
 }
