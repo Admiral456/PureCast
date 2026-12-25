@@ -181,7 +181,7 @@ class WebOsController(context: Context) {
             .put("title", title.take(240))
             .put("description", "Přehráváno pomocí PureCast")
             .put("mimeType", mimeType.substringBefore(';').trim().lowercase())
-            .put("loop", loop)
+        if (loop) payload.put("loop", true)
         val response = sendSsapRequest(
             tv = tv,
             commandUri = MEDIA_VIEWER_OPEN_URI,
@@ -381,7 +381,7 @@ class WebOsController(context: Context) {
         private const val MEDIA_VIEWER_OPEN_URI = "ssap://media.viewer/open"
         private const val MEDIA_VIEWER_CLOSE_URI = "ssap://media.viewer/close"
         private const val MEDIA_CONTROLS_STOP_URI = "ssap://media.controls/stop"
-        private const val APP_VERSION = "0.29.0"
+        private const val APP_VERSION = "0.41.0"
         private const val DEFAULT_DISCOVERY_TIMEOUT_MS = 4_000L
         private const val REGISTER_TIMEOUT_MS = 12_000L
         private const val FIRST_PAIR_TIMEOUT_MS = 45_000L
