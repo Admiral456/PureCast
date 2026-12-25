@@ -61,14 +61,30 @@ class WebOsMediaViewerPolicyTest {
     fun rejectsQueryAndFragmentUrls() {
         assertFalse(
             WebOsMediaViewerPolicy.isAllowedMediaUrl(
-                "http://192.168.0.2:38000/media/token?redirect=example.com",
+                "http://192.168.0.2:38000/media/abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG?redirect=example.com",
                 "video/mp4"
             )
         )
         assertFalse(
             WebOsMediaViewerPolicy.isAllowedMediaUrl(
-                "http://192.168.0.2:38000/media/token#preview",
+                "http://192.168.0.2:38000/media/abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG#preview",
                 "image/jpeg"
+            )
+        )
+    }
+
+    @Test
+    fun rejectsNonIpHostsAndNonPureCastPaths() {
+        assertFalse(
+            WebOsMediaViewerPolicy.isAllowedMediaUrl(
+                "http://localhost:38000/media/abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
+                "image/jpeg"
+            )
+        )
+        assertFalse(
+            WebOsMediaViewerPolicy.isAllowedMediaUrl(
+                "http://192.168.0.2:38000/tv/abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
+                "video/mp4"
             )
         )
     }
