@@ -118,8 +118,8 @@ class DlnaDiscovery(context: Context) {
                             if (colon <= 0) null else if (
                                 line.substring(0, colon).trim().equals("LOCATION", ignoreCase = true)
                             ) line.substring(colon + 1).trim() else null
-                        }.firstOrNull()?.takeIf {
-                            DlnaUrlPolicy.isLocationFromSource(it, packet.address)
+                        }.firstOrNull()?.let {
+                            DlnaUrlPolicy.locationForSource(it, packet.address)
                         }
                         if (location != null) locations.putIfAbsent(location, packet.address)
                     } catch (_: java.net.SocketTimeoutException) {
