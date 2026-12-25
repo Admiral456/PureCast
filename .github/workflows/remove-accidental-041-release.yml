@@ -1,0 +1,40 @@
+name: Remove accidental PureCast 0.41.0 release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/remove-accidental-041-release.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  remove-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete only the accidental 0.41.0 release and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="v0.41.0"
+          echo "Checking for the accidental release $TAG."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+            echo "Deleted release $TAG and its tag."
+          else
+            echo "Release $TAG is already absent; nothing to delete."
+          fi
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG still exists after cleanup."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG still exists after cleanup."
+            exit 1
+          fi
+          echo "Verified: $TAG release and tag are absent."
