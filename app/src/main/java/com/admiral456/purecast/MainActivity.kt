@@ -1039,11 +1039,6 @@ private fun PureCastScreen(
                 val streamUrl = withContext(Dispatchers.IO) {
                     PureCastRuntime.getMediaServer(appContext).publish(file)
                 }
-                val playerUrl = PureCastRuntime.getMediaServer(appContext).browserPlayerUrl(streamUrl)
-                browserUrl = playerUrl
-                browserPairingInput = ""
-                browserPairingError = null
-                browserPaired = false
                 playingDevice = null
                 playingFile = file
                 playingTitle = file.displayName
@@ -1052,14 +1047,23 @@ private fun PureCastScreen(
                 positionInfo = null
                 val targetTv = selectedWebOsDevice
                 if (targetTv != null) {
+                    browserUrl = null
+                    browserPairingInput = ""
+                    browserPairingError = null
+                    browserPaired = false
                     status = if (webOsController.isPaired(targetTv)) {
-                        "Otevírám PureCast na ${targetTv.displayName}…"
+                        "Otevírám přehrávač médií LG na ${targetTv.displayName}…"
                     } else {
                         "Na televizi potvrď první připojení PureCastu…"
                     }
-                    webOsController.openBrowser(targetTv, playerUrl)
-                    status = "PureCast byl otevřen na ${targetTv.displayName}. Média se přehrávají v původní kvalitě."
+                    webOsController.openMediaViewer(targetTv, streamUrl, file.displayName, file.mimeType)
+                    status = "Médium bylo předáno nativnímu přehrávači LG na ${targetTv.displayName}."
                 } else {
+                    val playerUrl = PureCastRuntime.getMediaServer(appContext).browserPlayerUrl(streamUrl)
+                    browserUrl = playerUrl
+                    browserPairingInput = ""
+                    browserPairingError = null
+                    browserPaired = false
                     status = "Odkaz pro TV prohlížeč je připraven. Otevři jej přímo na televizi."
                 }
             } catch (error: Exception) {

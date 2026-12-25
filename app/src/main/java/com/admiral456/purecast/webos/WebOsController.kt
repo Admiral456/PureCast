@@ -253,6 +253,122 @@ class WebOsController(context: Context) {
         }
     }
 
+    /**
+     * Opens a media URL in LG's native Media Viewer (SmartShare), not the TV browser.
+     * The TV must be able to reach the URL over the local network.
+     */
+    suspend fun openMediaViewer(
+        tv: WebOsTv,
+        mediaUrl: String,
+        title: String,
+        mimeType: String
+    ) = withContext(Dispatchers.IO) {
+        val uri = runCatching { URI(mediaUrl) }.getOrNull()
+        require(uri != null && uri.scheme.equals("http", ignoreCase = true) && !uri.host.isNullOrBlank()) {
+            "Adresa média není platná lokální HTTP adresa."
+        }
+
+        val tvAddress = runCatching { InetAddress.getByName(tv.host) }.getOrNull()
+        val wifiNetwork = tvAddress?.let { WifiNetworkResolver.networkForAddress(appContext, it) }
+            ?: WifiNetworkResolver.activeWifiNetwork(appContext)
+        val clientBuilder = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+        wifiNetwork?.let { clientBuilder.socketFactory(it.socketFactory) }
+        val client = clientBuilder.build()
+        val incoming = Channel<String>(Channel.UNLIMITED)
+        val opened = CompletableDeferred<Unit>()
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened.complete(Unit)
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                incoming.trySend(text)
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (!opened.isCompleted) opened.completeExceptionally(t)
+                incoming.close(t)
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                incoming.close()
+            }
+        }
+
+        var webSocket: WebSocket? = null
+        try {
+            val request = Request.Builder().url("ws://${tv.host}:$WEBSOCKET_PORT").build()
+            val socket = client.newWebSocket(request, listener)
+            webSocket = socket
+            withTimeout(10_000L) { opened.await() }
+
+            val savedKey = preferences.getString(keyFor(tv), null)
+            socket.send(registrationMessage(savedKey).toString())
+            val clientKey = withTimeout(if (savedKey.isNullOrBlank()) FIRST_PAIR_TIMEOUT_MS else REGISTER_TIMEOUT_MS) {
+                while (true) {
+                    val message = JSONObject(incoming.receive())
+                    when (message.optString("type")) {
+                        "registered" -> {
+                            val newKey = message.optJSONObject("payload")?.optString("client-key")
+                                ?.takeIf { it.isNotBlank() } ?: savedKey
+                            require(!newKey.isNullOrBlank()) { "Televizor nepotvrdil spárování PureCastu." }
+                            return@withTimeout newKey
+                        }
+                        "error" -> throw IllegalStateException(
+                            message.optString("error").ifBlank { "LG televize odmítla připojení." }
+                        )
+                    }
+                }
+                @Suppress("UNREACHABLE_CODE")
+                ""
+            }
+            preferences.edit().putString(keyFor(tv), clientKey).apply()
+
+            val commandId = "purecast_open_media_viewer"
+            val payload = JSONObject()
+                .put("target", mediaUrl)
+                .put("title", title)
+                .put("mimeType", mimeType)
+            val command = JSONObject()
+                .put("type", "request")
+                .put("id", commandId)
+                .put("uri", OPEN_MEDIA_VIEWER_URI)
+                .put("payload", payload)
+            check(socket.send(command.toString())) {
+                "Příkaz k otevření nativního přehrávače LG se nepodařilo odeslat."
+            }
+
+            withTimeout(COMMAND_TIMEOUT_MS) {
+                while (true) {
+                    val message = JSONObject(incoming.receive())
+                    if (message.optString("id") != commandId) continue
+                    if (message.optString("type") == "error") {
+                        throw IllegalStateException(
+                            message.optString("error").ifBlank { "LG televize odmítla otevřít nativní přehrávač." }
+                        )
+                    }
+                    val response = message.optJSONObject("payload")
+                    if (response?.has("returnValue") == true && !response.optBoolean("returnValue")) {
+                        throw IllegalStateException(
+                            response.optString("errorText").ifBlank { "LG televize nemohla otevřít nativní přehrávač." }
+                        )
+                    }
+                    return@withTimeout
+                }
+            }
+        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IllegalStateException(
+                "LG televize neodpověděla včas. Zkontroluj, že je zapnutá, připojená ke stejné Wi-Fi a má povolené LG Connect Apps.",
+                error
+            )
+        } finally {
+            webSocket?.close(1000, "PureCast native media request complete")
+            incoming.close()
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+        }
+    }
+
     private fun registrationMessage(clientKey: String?): JSONObject {
         val permissions = JSONArray()
             .put("LAUNCH")
@@ -293,6 +409,7 @@ class WebOsController(context: Context) {
         private const val SSDP_TARGET = WebOsDiscoveryPolicy.SSDP_TARGET
         private const val WEBSOCKET_PORT = 3000
         private const val OPEN_BROWSER_URI = "ssap://system.launcher/open"
+        private const val OPEN_MEDIA_VIEWER_URI = "ssap://media.viewer/open"
         private const val APP_VERSION = "0.29.0"
         private const val DEFAULT_DISCOVERY_TIMEOUT_MS = 4_000L
         private const val REGISTER_TIMEOUT_MS = 12_000L
