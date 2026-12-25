@@ -48,7 +48,7 @@ class DlnaDiscovery(context: Context) {
             acquire()
         }
         val locations = linkedMapOf<String, InetAddress>()
-        // Older LG webOS builds can answer to different UPnP search targets.
+        // Query the UPnP root device plus DLNA MediaRenderer and its core services.
         val searchTargets = listOf(
             "upnp:rootdevice",
             "urn:schemas-upnp-org:device:MediaRenderer:1",
@@ -193,7 +193,14 @@ class DlnaDiscovery(context: Context) {
             if (serviceType == null || controlPath == null) return null
             val urlBaseNodes = document.elementsByLocalName("URLBase")
             val urlBaseText = urlBaseNodes.item(0)?.textContent?.trim().orEmpty()
-            val controlBase = if (urlBaseText.isNotBlank()) URL(urlBaseText) else URL(location)
+            val controlBase = if (urlBaseText.isNotBlank()) {
+                val advertisedBase = URL(location, urlBaseText)
+                val safeBase = DlnaUrlPolicy.locationForSource(advertisedBase.toExternalForm(), sourceAddress)
+                    ?: return null
+                URL(safeBase)
+            } else {
+                URL(location)
+            }
             if (!DlnaUrlPolicy.isSameDeviceUrl(location, controlBase.toExternalForm())) return null
             val resolvedControlUrl = URL(controlBase, controlPath).toExternalForm()
             if (!DlnaUrlPolicy.isSameDeviceUrl(location, resolvedControlUrl)) return null
