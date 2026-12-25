@@ -147,6 +147,7 @@ import kotlinx.coroutines.withContext
 private const val MAX_SELECTED_MEDIA = 150
 private const val MAX_AMBIENT_STATUS_FAILURES = 4
 private const val MAX_AMBIENT_VIDEO_START_POLLS = 12
+private const val AMBIENT_STATUS_POLL_INTERVAL_MS = 1_500L
 
 private enum class PureCastTab { GALLERY, TELEVISION, PLAYBACK, SHARED, SETTINGS }
 private const val MAX_GALLERY_SCAN_ITEMS = 250
@@ -808,9 +809,6 @@ private fun PureCastScreen(
         }
     }
 
-    private companion object {
-        const val AMBIENT_STATUS_POLL_INTERVAL_MS = 1_500L
-    }
 
     fun startAmbientOnDlna() {
         val media = selectedFiles.filter {
