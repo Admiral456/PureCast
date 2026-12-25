@@ -1081,15 +1081,15 @@ private fun PureCastScreen(
                 val device = directPlaybackDevice
                 val targetTv = selectedWebOsDevice
                 when {
-                    device != null -> {
-                        if (!playOnNow(device, collage)) {
-                            status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
-                            isError = true
-                        }
-                    }
                     targetTv != null -> {
                         if (!playViaMediaViewerNow(targetTv, collage)) {
                             status = "Koláž byla vytvořena, ale LG Media Viewer ji neotevřel. $status"
+                            isError = true
+                        }
+                    }
+                    device != null -> {
+                        if (!playOnNow(device, collage)) {
+                            status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
                             isError = true
                         }
                     }
