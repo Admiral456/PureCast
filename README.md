@@ -19,7 +19,7 @@ PureCast does not transcode, recompress, resize, or change the selected media. I
 - Kotlin + Jetpack Compose, Czech UI, system/light/dark appearance preference saved across app restarts, custom adaptive PureCast launcher icon.
 - Sender device detection for Samsung, Xiaomi, Redmi and generic Android.
 - TV brand/platform detection from UPnP manufacturer, model and friendly-name information.
-- Optional handoff to Android's system Cast settings; device-dependent and separate from PureCast's DLNA and TV-browser playback.
+- Optional handoff to Android's Wi-Fi Display settings (Miracast, when exposed by the manufacturer), with a fallback to generic Cast settings; separate from PureCast's DLNA and TV-browser playback.
 - SSDP discovery for UPnP/DLNA MediaRenderer devices across common UPnP search targets, preferring the active Wi-Fi route when multiple networks or VPNs are present.
 - Saved TV list stores stable UPnP UDN identifiers and display metadata locally, refreshes names on discovery and restores the previous or first saved TV without persisting stale IP addresses or control URLs.
 - Secure XML parsing and optional UPnP URLBase handling.
