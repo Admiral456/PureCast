@@ -118,7 +118,6 @@ internal object DlnaMediaCatalog {
         val date = entry.dateModifiedMillis?.takeIf { it > 0L }?.let {
             "<dc:date>${DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(it))}</dc:date>"
         }.orEmpty()
-        val transferMode = if (entry.isImage) "Interactive" else "Streaming"
         return "<item id=\"${xmlEscape(entry.id)}\" parentID=\"${xmlEscape(entry.parentId)}\" restricted=\"1\">" +
             "<dc:title>${xmlEscape(entry.title)}</dc:title>" +
             date +
