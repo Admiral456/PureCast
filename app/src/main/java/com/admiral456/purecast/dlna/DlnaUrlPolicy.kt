@@ -18,6 +18,18 @@ internal object DlnaUrlPolicy {
         return host == source.hostAddress
     }
 
+    /**
+     * Rewrites the advertised LOCATION to the literal address that sent the SSDP packet.
+     * Some renderers announce a hostname or a stale interface address. The UDP source
+     * address is the trusted endpoint, so the HTTP description request stays on that device.
+     */
+    fun locationForSource(location: String, source: InetAddress): String? {
+        if (source !is Inet4Address || !isLocalAddress(source)) return null
+        val uri = parseHttpUri(location) ?: return null
+        return runCatching {
+            URI(uri.scheme, null, source.hostAddress, uri.port, uri.path, uri.query, null).toASCIIString()
+        }.getOrNull()
+    }
     fun isSameDeviceUrl(deviceLocation: String, candidate: String): Boolean {
         val device = parseHttpUri(deviceLocation) ?: return false
         val target = parseHttpUri(candidate) ?: return false
@@ -36,7 +48,7 @@ internal object DlnaUrlPolicy {
     private fun parseHttpUri(value: String): URI? = try {
         val uri = URI(value)
         if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank() ||
-            uri.userInfo != null || uri.port !in -1..65535 ||
+            uri.userInfo != null || uri.port == 0 || uri.port !in -1..65535 ||
             uri.rawAuthority?.contains("@") == true
         ) null else uri
     } catch (_: Exception) {
