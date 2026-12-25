@@ -286,6 +286,8 @@ private fun PureCastScreen(
     var status by remember { mutableStateOf("Připoj telefon a televizi ke stejné Wi-Fi síti.") }
     var isError by remember { mutableStateOf(false) }
     var playingDevice by remember { mutableStateOf<DlnaDevice?>(null) }
+    var playingWebOsTv by remember { mutableStateOf<WebOsTv?>(null) }
+    var webOsMediaViewerSessionId by remember { mutableStateOf<String?>(null) }
     var playingFile by remember { mutableStateOf<MediaFile?>(null) }
     var playingTitle by remember { mutableStateOf(initialPairing?.let { "TV prohlížeč – vzdálené ovládání" }) }
     var playingSharedEntryId by remember { mutableStateOf<String?>(null) }
@@ -551,6 +553,8 @@ private fun PureCastScreen(
                 mediaServer.publish(file)
             }
             playingDevice = device
+            playingWebOsTv = null
+            webOsMediaViewerSessionId = null
             playingFile = file
             playingTitle = file.displayName
             playingSharedEntryId = null
@@ -577,6 +581,8 @@ private fun PureCastScreen(
             throw cancelled
         } catch (error: Exception) {
             playingDevice = null
+            playingWebOsTv = null
+            webOsMediaViewerSessionId = null
             playingFile = null
             playingTitle = null
             playingSharedEntryId = null
@@ -587,6 +593,85 @@ private fun PureCastScreen(
         } finally {
             busyLabel = null
         }
+    }
+
+    suspend fun playViaMediaViewerNow(tv: WebOsTv, file: MediaFile): Boolean {
+        val existingQueueIndex = playbackQueue.indexOfFirst { it.uri == file.uri }
+        if (existingQueueIndex < 0) {
+            playbackQueue.add(file)
+            queueCurrentIndex = playbackQueue.lastIndex
+        } else {
+            queueCurrentIndex = existingQueueIndex
+        }
+        busyLabel = file.displayName
+        isError = false
+        status = "Připravuji nativní LG Media Viewer: \${file.displayName}"
+        return try {
+            PureCastPlaybackService.start(appContext)
+            val mediaUrl = withContext(Dispatchers.IO) {
+                PureCastRuntime.getMediaServer(appContext).publish(file)
+            }
+            status = if (webOsController.isPaired(tv)) {
+                "Otevírám nativní přehrávač na \${tv.displayName}…"
+            } else {
+                "Na televizi potvrď první připojení PureCastu…"
+            }
+            val session = webOsController.openMediaViewer(
+                tv = tv,
+                mediaUrl = mediaUrl,
+                title = file.displayName,
+                mimeType = file.mimeType,
+                loop = false
+            )
+            playingDevice = null
+            playingWebOsTv = tv
+            webOsMediaViewerSessionId = session.sessionId
+            playingFile = file
+            playingTitle = file.displayName
+            playingSharedEntryId = null
+            browserUrl = null
+            browserPairingInput = ""
+            browserPairingError = null
+            browserPaired = false
+            transportInfo = null
+            positionInfo = null
+            selectedTab = PureCastTab.PLAYBACK
+            status = if (session.sessionId.isNullOrBlank()) {
+                "LG Media Viewer byl otevřen. Televize neposkytla ID relace; přehrávání ovládej dálkovým ovladačem."
+            } else {
+                "LG Media Viewer byl otevřen. Fotografie nebo video se přehrává v nativní aplikaci televize."
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            playingDevice = null
+            playingWebOsTv = null
+            webOsMediaViewerSessionId = null
+            playingFile = null
+            playingTitle = null
+            playingSharedEntryId = null
+            isError = true
+            status = error.message ?: "Nativní LG Media Viewer se nepodařilo otevřít."
+            false
+        } finally {
+            busyLabel = null
+        }
+    }
+
+    fun prepareLgMediaViewer(file: MediaFile) {
+        val tv = selectedWebOsDevice
+        if (tv == null) {
+            isError = true
+            status = "Nejdříve vyber LG webOS televizor v části Televize."
+            return
+        }
+        if (busyLabel != null) return
+        ambientJob?.cancel()
+        ambientJob = null
+        ambientActive = false
+        ambientPaused = false
+        scope.launch { playViaMediaViewerNow(tv, file) }
     }
 
     fun playOn(device: DlnaDevice, file: MediaFile) {
