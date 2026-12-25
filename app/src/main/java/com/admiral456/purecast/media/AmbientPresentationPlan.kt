@@ -48,6 +48,13 @@ object AmbientPresentationPlan {
     fun intervalMillis(seconds: Float): Long =
         (seconds * 1_000f).toLong().coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
 
+    /** Accumulates only active time, never time spent while the presentation is paused. */
+    fun accumulateActiveTime(currentMillis: Long, elapsedSinceLastTickMillis: Long, isPaused: Boolean): Long {
+        require(currentMillis >= 0L) { "Dosavadní čas prezentace nesmí být záporný." }
+        return if (isPaused) currentMillis
+        else currentMillis + elapsedSinceLastTickMillis.coerceAtLeast(0L)
+    }
+
     private const val MIN_INTERVAL_MS = 3_000L
     private const val MAX_INTERVAL_MS = 60_000L
 }
