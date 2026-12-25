@@ -18,6 +18,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,12 +47,14 @@ fun MediaGalleryTile(
     isBusy: Boolean,
     isQueued: Boolean,
     canPlayDlna: Boolean,
+    canPlayMediaViewer: Boolean,
     canPlayBrowser: Boolean,
     canAddToQueue: Boolean,
     hasSharedQueue: Boolean,
     canAddToSharedQueue: Boolean,
     onRemove: () -> Unit,
     onPlayDlna: () -> Unit,
+    onPlayMediaViewer: () -> Unit,
     onPlayBrowser: () -> Unit,
     onAddToQueue: () -> Unit,
     onAddToSharedQueue: () -> Unit
@@ -165,20 +168,47 @@ fun MediaGalleryTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Button(
-                onClick = onPlayDlna,
-                enabled = canPlayDlna && !isBusy,
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp)
-            ) {
-                if (isBusy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(17.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else {
-                    Text("Přehrát přímo přes DLNA")
+            if (canPlayMediaViewer) {
+                Button(
+                    onClick = onPlayMediaViewer,
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp)
+                ) {
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(17.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text("Přehrát v nativním LG přehrávači")
+                    }
+                }
+                if (canPlayDlna) {
+                    OutlinedButton(
+                        onClick = onPlayDlna,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) { Text("Zkusit DLNA") }
+                }
+            } else {
+                Button(
+                    onClick = onPlayDlna,
+                    enabled = canPlayDlna && !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp)
+                ) {
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(17.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text("Přehrát přímo přes DLNA")
+                    }
                 }
             }
             if (canPlayBrowser) {
