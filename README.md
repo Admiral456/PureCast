@@ -14,11 +14,12 @@ PureCast is an Android application for sending original photos and videos from p
 
 PureCast does not transcode, recompress, resize, or change the selected media. It serves the selected source URI and asks a compatible DLNA renderer or TV browser to play it. If the TV cannot decode the container, video codec, audio codec, frame rate, or HDR format, playback may fail. PureCast must report that limitation rather than silently lowering quality.
 
-## Current implementation — 0.29.0
+## Current implementation — 0.41.0
 
 - Kotlin + Jetpack Compose, Czech UI, system/light/dark appearance preference saved across app restarts, custom adaptive PureCast launcher icon.
 - Sender device detection for Samsung, Xiaomi, Redmi and generic Android.
 - TV brand/platform detection from UPnP manufacturer, model and friendly-name information.
+- Optional handoff to Android's system Cast settings; device-dependent and separate from PureCast's DLNA and TV-browser playback.
 - SSDP discovery for UPnP/DLNA MediaRenderer devices across common UPnP search targets, preferring the active Wi-Fi route when multiple networks or VPNs are present.
 - Saved TV list stores stable UPnP UDN identifiers and display metadata locally, refreshes names on discovery and restores the previous or first saved TV without persisting stale IP addresses or control URLs.
 - Secure XML parsing and optional UPnP URLBase handling.
