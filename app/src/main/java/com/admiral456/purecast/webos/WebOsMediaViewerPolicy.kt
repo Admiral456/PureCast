@@ -19,9 +19,11 @@ internal object WebOsMediaViewerPolicy {
         if (!uri.scheme.equals("http", ignoreCase = true) ||
             uri.userInfo != null ||
             uri.host.isNullOrBlank() ||
+            !uri.host.matches(Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")) ||
             uri.port !in -1..65535 ||
             uri.rawQuery != null ||
-            uri.rawFragment != null
+            uri.rawFragment != null ||
+            !uri.rawPath.matches(Regex("^/media/[A-Za-z0-9_-]{43}$"))
         ) return false
 
         val address = runCatching { InetAddress.getByName(uri.host) }.getOrNull()
