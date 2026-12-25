@@ -54,6 +54,13 @@ class DlnaDiscovery(context: Context) {
 
         try {
             MulticastSocket(null).use { socket ->
+                if (localIpv4 != null) {
+                    // Multicast traffic must leave through the same interface as the local TV subnet.
+                    runCatching { NetworkInterface.getByInetAddress(localIpv4) }
+                        .getOrNull()?.let { networkInterface ->
+                            runCatching { socket.networkInterface = networkInterface }
+                        }
+                }
                 if (wifiNetwork != null) {
                     try {
                         wifiNetwork.bindSocket(socket)
@@ -68,7 +75,6 @@ class DlnaDiscovery(context: Context) {
                         ?: throw IllegalStateException("Není dostupná místní IPv4 adresa pro vyhledání televizoru.")
                     try {
                         socket.bind(InetSocketAddress(localAddress, 0))
-                        NetworkInterface.getByInetAddress(localAddress)?.let { socket.networkInterface = it }
                     } catch (error: Exception) {
                         throw IllegalStateException(
                             "Vyhledávání televizorů se nepodařilo navázat na místní hotspot nebo síť.",
