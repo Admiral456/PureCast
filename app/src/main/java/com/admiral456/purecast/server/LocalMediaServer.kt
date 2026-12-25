@@ -393,20 +393,22 @@ class LocalMediaServer(private val context: Context) : Closeable {
                 output.flush()
 
                 if (method == "HEAD") return
-                descriptor.createInputStream().use { stream ->
+                val bytesTransferred = descriptor.createInputStream().use { stream ->
                     MediaStreamTransfer.skipExactly(stream, start)
                     if (contentLength >= 0L) {
                         MediaStreamTransfer.copyExactly(stream, output, contentLength)
+                        contentLength
                     } else {
                         stream.copyTo(output, BUFFER_SIZE)
                     }
                 }
                 output.flush()
-                if (contentLength > 0L && totalLength > 0L) {
+                val deliveredLength = totalLength.takeIf { it > 0L } ?: bytesTransferred
+                if (bytesTransferred > 0L && deliveredLength > 0L) {
                     published.transferCoverage.record(
                         start = start,
-                        endInclusive = start + contentLength - 1L,
-                        totalLength = totalLength
+                        endInclusive = start + bytesTransferred - 1L,
+                        totalLength = deliveredLength
                     )
                 }
             }
