@@ -1,5 +1,10 @@
 # PureCast roadmap
 
+## 0.41.0 — optional Android system Cast handoff
+- Try Android's Wi-Fi Display settings action first, then fall back to the generic system Cast settings action.
+- Keep this optional and manufacturer-dependent; PureCast does not pretend to add Miracast support to phones that lack it.
+- Preserve DLNA/UPnP Direct Play and LG webOS browser playback as the normal cross-device media paths.
+
 ## 0.29.0 — LG webOS one-tap playback
 - Discover LG webOS TVs through the dedicated SSDP service target.
 - Pair the phone with the TV once, then reuse the local client key.
