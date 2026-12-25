@@ -247,7 +247,7 @@ class WebOsController(context: Context) {
 
         var webSocket: WebSocket? = null
         try {
-            val request = Request.Builder().url("ws://\${tv.host}:$WEBSOCKET_PORT").build()
+            val request = Request.Builder().url("ws://${tv.host}:$WEBSOCKET_PORT").build()
             val socket = client.newWebSocket(request, listener)
             webSocket = socket
             withTimeout(10_000L) { opened.await() }
@@ -288,7 +288,7 @@ class WebOsController(context: Context) {
                 .put("uri", commandUri)
                 .put("payload", payload)
             check(socket.send(command.toString())) {
-                "Příkaz \${commandUri.removePrefix("ssap://")} se nepodařilo odeslat do LG televize."
+                "Příkaz ${commandUri.removePrefix("ssap://")} se nepodařilo odeslat do LG televize."
             }
 
             withTimeout(COMMAND_TIMEOUT_MS) {
