@@ -339,7 +339,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 extraHeaders = listOf("EXT:")
             )
         } catch (error: UpnpActionException) {
-            writeSoapFault(socket, error.code, error.message ?: "UPnP Action Failed")
+            writeSoapFault(socket, error.code, error.message)
         } catch (_: Exception) {
             writeSoapFault(socket, 501, "Action Failed")
         }
