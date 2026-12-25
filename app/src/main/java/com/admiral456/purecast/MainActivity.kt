@@ -902,33 +902,20 @@ private fun PureCastScreen(
             status = "Vykresluji koláž z ${photos.size} fotografií…"
             var newCollage: MediaFile? = null
             try {
+                val device = directPlaybackDevice
+                if (device == null) {
+                    isError = true
+                    status = "Pro zobrazení koláže na celé obrazovce je potřeba přímý DLNA přijímač. Televizor teď nebyl nalezen jako DLNA zařízení; znovu ho vyhledej v části Televize."
+                    return@launch
+                }
                 val collage = PhotoCollageRenderer.create(appContext, photos, collageLayout)
                 newCollage = collage
                 generatedCollageFile?.delete()
                 generatedCollageFile = collage.uri.path?.let(::File)
 
-                val device = directPlaybackDevice
-                if (device != null) {
-                    if (!playOnNow(device, collage)) {
-                        status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
-                        isError = true
-                    }
-                } else {
-                    PureCastPlaybackService.start(appContext)
-                    val server = PureCastRuntime.getMediaServer(appContext)
-                    val streamUrl = withContext(Dispatchers.IO) { server.publish(collage) }
-                    browserUrl = server.browserPlayerUrl(streamUrl)
-                    browserPairingInput = ""
-                    browserPairingError = null
-                    browserPaired = false
-                    playingDevice = null
-                    playingFile = collage
-                    playingTitle = collage.displayName
-                    playingSharedEntryId = null
-                    transportInfo = null
-                    positionInfo = null
-                    selectedTab = PureCastTab.PLAYBACK
-                    status = "Koláž je připravena. Otevři odkaz v prohlížeči televize."
+                if (!playOnNow(device, collage)) {
+                    status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
+                    isError = true
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1367,41 +1354,34 @@ private fun PureCastScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (directPlaybackDevice == null) {
-                        Text("Vzhled prezentace", style = MaterialTheme.typography.labelLarge)
-                        AmbientDisplayStyle.values().forEach { style ->
-                            FilterChip(selected = ambientStyle == style, onClick = { ambientStyle = style }, label = { Text(style.title) })
-                        }
-                    } else {
-                        Text(
-                            "Při přímém DLNA přenosu určuje vzhled fotografie televizor. Grafické styly jsou dostupné pouze v režimu TV prohlížeče.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = ambientRepeat, onClick = { ambientRepeat = !ambientRepeat }, label = { Text("Opakovat") })
-                        FilterChip(selected = ambientShuffle, onClick = { ambientShuffle = !ambientShuffle }, label = { Text("Náhodně") })
-                    }
                     Text(
                         if (directPlaybackDevice != null) {
-                            "Fotografie se střídají přímo v televizoru přes DLNA. Video se přepne až po dokončení; televizor musí poskytovat stav nebo délku přehrávání."
+                            "Fotografie a videa se odešlou přímo do nativního DLNA přehrávače televize. Webový prohlížeč se nepoužije."
                         } else {
-                            "TV prohlížeč zobrazí fotografie a video přehraje celé. Podpora konkrétního video kodeku závisí na televizoru."
+                            "Pro prezentaci přes celou obrazovku nebyl nalezen DLNA přijímač této televize. Znovu vyhledej televizory; automatické otevření webového prohlížeče je vypnuté."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = ambientRepeat, onClick = { ambientRepeat = !ambientRepeat }, label = { Text("Opakovat") })
+                        FilterChip(selected = ambientShuffle, onClick = { ambientShuffle = !ambientShuffle }, label = { Text("Náhodně") })
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showAmbientDialog = false
-                        if (directPlaybackDevice != null) startAmbientOnDlna() else prepareAmbientBrowser()
+                        if (directPlaybackDevice != null) {
+                            startAmbientOnDlna()
+                        } else {
+                            isError = true
+                            status = "Nejdříve vyhledej DLNA přijímač televize. Prezentace se automaticky přes webový prohlížeč nespustí."
+                        }
                     },
-                    enabled = ambientMediaCount > 0 && busyLabel == null
-                ) { Text(if (directPlaybackDevice != null) "Spustit prezentaci" else "Připravit prezentaci") }
+                    enabled = ambientMediaCount > 0 && busyLabel == null && directPlaybackDevice != null
+                ) { Text("Spustit přes DLNA") }
             },
             dismissButton = { TextButton(onClick = { showAmbientDialog = false }) { Text("Zrušit") } }
         )
