@@ -286,6 +286,8 @@ private fun PureCastScreen(
     var status by remember { mutableStateOf("Připoj telefon a televizi ke stejné Wi-Fi síti.") }
     var isError by remember { mutableStateOf(false) }
     var playingDevice by remember { mutableStateOf<DlnaDevice?>(null) }
+    var playingWebOsTv by remember { mutableStateOf<WebOsTv?>(null) }
+    var webOsMediaViewerSessionId by remember { mutableStateOf<String?>(null) }
     var playingFile by remember { mutableStateOf<MediaFile?>(null) }
     var playingTitle by remember { mutableStateOf(initialPairing?.let { "TV prohlížeč – vzdálené ovládání" }) }
     var playingSharedEntryId by remember { mutableStateOf<String?>(null) }
@@ -551,6 +553,8 @@ private fun PureCastScreen(
                 mediaServer.publish(file)
             }
             playingDevice = device
+            playingWebOsTv = null
+            webOsMediaViewerSessionId = null
             playingFile = file
             playingTitle = file.displayName
             playingSharedEntryId = null
@@ -577,6 +581,8 @@ private fun PureCastScreen(
             throw cancelled
         } catch (error: Exception) {
             playingDevice = null
+            playingWebOsTv = null
+            webOsMediaViewerSessionId = null
             playingFile = null
             playingTitle = null
             playingSharedEntryId = null
@@ -587,6 +593,85 @@ private fun PureCastScreen(
         } finally {
             busyLabel = null
         }
+    }
+
+    suspend fun playViaMediaViewerNow(tv: WebOsTv, file: MediaFile): Boolean {
+        val existingQueueIndex = playbackQueue.indexOfFirst { it.uri == file.uri }
+        if (existingQueueIndex < 0) {
+            playbackQueue.add(file)
+            queueCurrentIndex = playbackQueue.lastIndex
+        } else {
+            queueCurrentIndex = existingQueueIndex
+        }
+        busyLabel = file.displayName
+        isError = false
+        status = "Připravuji nativní LG Media Viewer: ${file.displayName}"
+        return try {
+            PureCastPlaybackService.start(appContext)
+            val mediaUrl = withContext(Dispatchers.IO) {
+                PureCastRuntime.getMediaServer(appContext).publish(file)
+            }
+            status = if (webOsController.isPaired(tv)) {
+                "Otevírám nativní přehrávač na ${tv.displayName}…"
+            } else {
+                "Na televizi potvrď první připojení PureCastu…"
+            }
+            val session = webOsController.openMediaViewer(
+                tv = tv,
+                mediaUrl = mediaUrl,
+                title = file.displayName,
+                mimeType = file.mimeType,
+                loop = false
+            )
+            playingDevice = null
+            playingWebOsTv = tv
+            webOsMediaViewerSessionId = session.sessionId
+            playingFile = file
+            playingTitle = file.displayName
+            playingSharedEntryId = null
+            browserUrl = null
+            browserPairingInput = ""
+            browserPairingError = null
+            browserPaired = false
+            transportInfo = null
+            positionInfo = null
+            selectedTab = PureCastTab.PLAYBACK
+            status = if (session.sessionId.isNullOrBlank()) {
+                "LG Media Viewer byl otevřen. Televize neposkytla ID relace; přehrávání ovládej dálkovým ovladačem."
+            } else {
+                "LG Media Viewer byl otevřen. Fotografie nebo video se přehrává v nativní aplikaci televize."
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            playingDevice = null
+            playingWebOsTv = null
+            webOsMediaViewerSessionId = null
+            playingFile = null
+            playingTitle = null
+            playingSharedEntryId = null
+            isError = true
+            status = error.message ?: "Nativní LG Media Viewer se nepodařilo otevřít."
+            false
+        } finally {
+            busyLabel = null
+        }
+    }
+
+    fun prepareLgMediaViewer(file: MediaFile) {
+        val tv = selectedWebOsDevice
+        if (tv == null) {
+            isError = true
+            status = "Nejdříve vyber LG webOS televizor v části Televize."
+            return
+        }
+        if (busyLabel != null) return
+        ambientJob?.cancel()
+        ambientJob = null
+        ambientActive = false
+        ambientPaused = false
+        scope.launch { playViaMediaViewerNow(tv, file) }
     }
 
     fun playOn(device: DlnaDevice, file: MediaFile) {
@@ -677,6 +762,8 @@ private fun PureCastScreen(
             }
             PureCastPlaybackService.stop(appContext)
             playingDevice = null
+            playingWebOsTv = null
+            webOsMediaViewerSessionId = null
             playingFile = null
             playingTitle = null
             browserUrl = null
@@ -937,6 +1024,8 @@ private fun PureCastScreen(
                 browserPairingError = null
                 browserPaired = false
                 playingDevice = null
+                playingWebOsTv = null
+                webOsMediaViewerSessionId = null
                 playingFile = null
                 playingTitle = "Ambient Mode – automatická prezentace"
                 playingSharedEntryId = null
@@ -984,20 +1073,30 @@ private fun PureCastScreen(
             status = "Vykresluji koláž z ${photos.size} fotografií…"
             var newCollage: MediaFile? = null
             try {
-                val device = directPlaybackDevice
-                if (device == null) {
-                    isError = true
-                    status = "Pro zobrazení koláže na celé obrazovce je potřeba přímý DLNA přijímač. Televizor teď nebyl nalezen jako DLNA zařízení; znovu ho vyhledej v části Televize."
-                    return@launch
-                }
                 val collage = PhotoCollageRenderer.create(appContext, photos, collageLayout)
                 newCollage = collage
                 generatedCollageFile?.delete()
                 generatedCollageFile = collage.uri.path?.let(::File)
 
-                if (!playOnNow(device, collage)) {
-                    status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
-                    isError = true
+                val device = directPlaybackDevice
+                val targetTv = selectedWebOsDevice
+                when {
+                    targetTv != null -> {
+                        if (!playViaMediaViewerNow(targetTv, collage)) {
+                            status = "Koláž byla vytvořena, ale LG Media Viewer ji neotevřel. $status"
+                            isError = true
+                        }
+                    }
+                    device != null -> {
+                        if (!playOnNow(device, collage)) {
+                            status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
+                            isError = true
+                        }
+                    }
+                    else -> {
+                        isError = true
+                        status = "Pro zobrazení koláže vyhledej DLNA přijímač nebo vyber LG webOS televizor."
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1045,6 +1144,8 @@ private fun PureCastScreen(
                 browserPairingError = null
                 browserPaired = false
                 playingDevice = null
+                playingWebOsTv = null
+                webOsMediaViewerSessionId = null
                 playingFile = file
                 playingTitle = file.displayName
                 playingSharedEntryId = null
@@ -1275,6 +1376,8 @@ private fun PureCastScreen(
                 PureCastPlaybackService.start(appContext)
                 controller.play(device, entry.mediaUrl, entry.title, entry.mimeType)
                 playingDevice = device
+                playingWebOsTv = null
+                webOsMediaViewerSessionId = null
                 playingFile = null
                 playingTitle = entry.title
                 playingSharedEntryId = entry.id
@@ -1437,10 +1540,13 @@ private fun PureCastScreen(
                         )
                     }
                     Text(
-                        if (directPlaybackDevice != null) {
-                            "Fotografie a videa se odešlou přímo do nativního DLNA přehrávače televize. Webový prohlížeč se nepoužije."
-                        } else {
-                            "Pro prezentaci přes celou obrazovku nebyl nalezen DLNA přijímač této televize. Znovu vyhledej televizory; automatické otevření webového prohlížeče je vypnuté."
+                        when {
+                            directPlaybackDevice != null ->
+                                "Fotografie a videa se odešlou přímo do nativního DLNA přehrávače televize. Webový prohlížeč se nepoužije."
+                            selectedWebOsDevice != null ->
+                                "LG Media Viewer nyní přehrává jednotlivé soubory. Automatická prezentace přes něj zatím není podporovaná; pro prezentaci vyžaduje PureCast DLNA přijímač."
+                            else ->
+                                "Pro prezentaci přes celou obrazovku nebyl nalezen DLNA přijímač této televize. Znovu vyhledej televizory; automatické otevření webového prohlížeče je vypnuté."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1463,7 +1569,7 @@ private fun PureCastScreen(
                         }
                     },
                     enabled = ambientMediaCount > 0 && busyLabel == null && directPlaybackDevice != null
-                ) { Text("Spustit přes DLNA") }
+                ) { Text(if (directPlaybackDevice != null) "Spustit přes DLNA" else "Prezentace vyžaduje DLNA") }
             },
             dismissButton = { TextButton(onClick = { showAmbientDialog = false }) { Text("Zrušit") } }
         )
@@ -2076,7 +2182,9 @@ private fun PureCastScreen(
                                         isBusy = busyLabel == file.displayName,
                                         isQueued = isQueued,
                                         canPlayDlna = directPlaybackDevice != null && busyLabel == null && file.isPlayableMedia,
-                                        canPlayBrowser = directPlaybackDevice == null && busyLabel == null && file.isPlayableMedia,
+                                        canPlayMediaViewer = selectedWebOsDevice != null && busyLabel == null && file.isPlayableMedia,
+                                        canPlayBrowser = directPlaybackDevice == null && selectedWebOsDevice == null &&
+                                            busyLabel == null && file.isPlayableMedia,
                                         canAddToQueue = file.isPlayableMedia && !isQueued,
                                         hasSharedQueue = sharedCredentials != null,
                                         canAddToSharedQueue = sharedCredentials != null && !sharedBusy && file.isPlayableMedia,
@@ -2094,6 +2202,7 @@ private fun PureCastScreen(
                                                 playOn(device, file)
                                             }
                                         },
+                                        onPlayMediaViewer = { prepareLgMediaViewer(file) },
                                         onPlayBrowser = { prepareBrowser(file) },
                                         onAddToQueue = { addToQueue(file) },
                                         onAddToSharedQueue = { addToSharedQueue(file) }
@@ -2439,7 +2548,47 @@ private fun PureCastScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(playingTitle.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(playingDevice?.friendlyName ?: "Režim prohlížeče televize", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            playingDevice?.friendlyName
+                                ?: playingWebOsTv?.displayName?.plus(" · nativní LG Media Viewer")
+                                ?: "Režim prohlížeče televize",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (playingWebOsTv != null) {
+                            StatusMessage(
+                                "Přehrávání běží v nativním LG Media Vieweru, nikoliv na webové stránce PureCastu.",
+                                error = false
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val targetTv = playingWebOsTv
+                                    if (targetTv != null) scope.launch {
+                                        busyLabel = "Zastavuji LG Media Viewer…"
+                                        try {
+                                            webOsController.stopMediaViewer(targetTv, webOsMediaViewerSessionId)
+                                            status = "Nativní přehrávání na LG televizi bylo ukončeno."
+                                            isError = false
+                                        } catch (error: Exception) {
+                                            status = error.message ?: "LG Media Viewer se nepodařilo ukončit."
+                                            isError = true
+                                        } finally {
+                                            PureCastPlaybackService.stop(appContext)
+                                            playingFile = null
+                                            playingTitle = null
+                                            playingSharedEntryId = null
+                                            playingDevice = null
+                                            playingWebOsTv = null
+                                            webOsMediaViewerSessionId = null
+                                            browserUrl = null
+                                            busyLabel = null
+                                        }
+                                    }
+                                },
+                                enabled = busyLabel == null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Zastavit nativní přehrávání") }
+                        }
                         if (ambientActive) {
                             StatusMessage(
                                 if (ambientPaused) "Ambient prezentace je pozastavená." else "Ambient prezentace automaticky střídá fotografie.",
