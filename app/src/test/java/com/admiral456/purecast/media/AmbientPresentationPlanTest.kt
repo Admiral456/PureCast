@@ -54,4 +54,32 @@ class AmbientPresentationPlanTest {
         assertEquals(5_000L, AmbientPresentationPlan.intervalMillis(5f))
         assertEquals(60_000L, AmbientPresentationPlan.intervalMillis(90f))
     }
+    @Test
+    fun pausedTimeDoesNotAdvanceThePresentationClock() {
+        val elapsed = AmbientPresentationPlan.accumulateActiveTime(
+            currentMillis = 4_000L,
+            elapsedSinceLastTickMillis = 10_000L,
+            isPaused = true
+        )
+        assertEquals(4_000L, elapsed)
+    }
+
+    @Test
+    fun resumedPresentationAccumulatesOnlyNewActiveTime() {
+        val elapsed = AmbientPresentationPlan.accumulateActiveTime(
+            currentMillis = 4_000L,
+            elapsedSinceLastTickMillis = 500L,
+            isPaused = false
+        )
+        assertEquals(4_500L, elapsed)
+    }
+
+    @Test
+    fun negativeClockDeltaDoesNotReduceElapsedTime() {
+        assertEquals(
+            4_000L,
+            AmbientPresentationPlan.accumulateActiveTime(4_000L, -500L, isPaused = false)
+        )
+    }
+
 }
