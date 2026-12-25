@@ -762,14 +762,20 @@ class LocalMediaServer(private val context: Context) : Closeable {
                       releaseVideo();
                       photo.style.display = 'block';
                       photo.classList.remove('shown');
-                      photo.onload = () => photo.classList.add('shown');
+                      photo.onload = () => {
+                        photo.classList.add('shown');
+                        // Start the interval only after the TV has actually loaded
+                        // the full-resolution image; slow Wi-Fi must not skip photos.
+                        schedule();
+                      };
                       photo.onerror = () => {
-                        notice.textContent = 'Tuto fotografii se nepodařilo načíst. Zkus další položku.';
+                        notice.textContent = 'Tuto fotografii se nepodařilo načíst. Přeskakuji na další položku…';
                         notice.classList.add('visible');
+                        clearTimer();
+                        timer = window.setTimeout(advance, 7_000);
                       };
                       photo.src = item.url;
                       photo.alt = item.title;
-                      schedule();
                     }
                   };
                   const schedule = () => {
