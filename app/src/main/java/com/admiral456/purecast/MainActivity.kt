@@ -1069,20 +1069,30 @@ private fun PureCastScreen(
             status = "Vykresluji koláž z ${photos.size} fotografií…"
             var newCollage: MediaFile? = null
             try {
-                val device = directPlaybackDevice
-                if (device == null) {
-                    isError = true
-                    status = "Pro zobrazení koláže na celé obrazovce je potřeba přímý DLNA přijímač. Televizor teď nebyl nalezen jako DLNA zařízení; znovu ho vyhledej v části Televize."
-                    return@launch
-                }
                 val collage = PhotoCollageRenderer.create(appContext, photos, collageLayout)
                 newCollage = collage
                 generatedCollageFile?.delete()
                 generatedCollageFile = collage.uri.path?.let(::File)
 
-                if (!playOnNow(device, collage)) {
-                    status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
-                    isError = true
+                val device = directPlaybackDevice
+                val targetTv = selectedWebOsDevice
+                when {
+                    device != null -> {
+                        if (!playOnNow(device, collage)) {
+                            status = "Koláž byla vytvořena, ale televizor ji odmítl přes DLNA. $status"
+                            isError = true
+                        }
+                    }
+                    targetTv != null -> {
+                        if (!playViaMediaViewerNow(targetTv, collage)) {
+                            status = "Koláž byla vytvořena, ale LG Media Viewer ji neotevřel. $status"
+                            isError = true
+                        }
+                    }
+                    else -> {
+                        isError = true
+                        status = "Pro zobrazení koláže vyhledej DLNA přijímač nebo vyber LG webOS televizor."
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
