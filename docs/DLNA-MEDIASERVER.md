@@ -1,0 +1,32 @@
+# PureCast phone-side DLNA MediaServer
+
+## Purpose
+
+This feature makes the Android phone a UPnP AV MediaServer (DMS). A compatible TV acts as the DLNA control point/Digital Media Player (DMP): it discovers PureCast, browses the ContentDirectory, and pulls the selected original media resource from the phone.
+
+This complements rather than replaces:
+- the existing push-based MediaRenderer path (phone sends SetAVTransportURI/Play);
+- the LG webOS browser fallback;
+- the app's local HTTP media server used for single-item push playback.
+
+## Protocol surface
+
+- SSDP multicast at 239.255.255.250:1900: NOTIFY alive/byebye and M-SEARCH replies for rootdevice, UDN, MediaServer:1, ContentDirectory:1 and ConnectionManager:1.
+- UPnP device description at /dlna/device.xml.
+- ContentDirectory SCPD and Browse/GetSystemUpdateID/GetSearchCapabilities/GetSortCapabilities.
+- ConnectionManager SCPD and GetProtocolInfo/GetCurrentConnectionIDs/GetCurrentConnectionInfo.
+- Browse tree: root -> Fotografie and Videa -> media items.
+- Original HTTP GET/HEAD resources with Accept-Ranges and single byte ranges; no transcoding.
+- The active library snapshot contains up to 150 playable files already loaded into PureCast.
+
+## User flow
+
+Load the intended media in the gallery, open the Televize tab and start “Spustit DLNA MediaServer”. The LG UJ7507's Device Connector can then use Smartphone -> Content Share -> Wired LAN/Wi-Fi to browse a phone-side server. Stop sharing to remove the SSDP advertisement and close the HTTP server.
+
+## Security and privacy
+
+No cloud service is used. The HTTP resource URLs contain a random per-session token, but the DLNA server is intentionally discoverable and browseable by devices on the same local network while enabled. Use a trusted private network and stop sharing after use. This is LAN HTTP, not end-to-end encrypted transport.
+
+## Verification
+
+Pure unit tests cover DIDL-Lite catalog generation, metadata escaping, paging, resource URLs, protocolInfo MIME advertisement, and SSDP target matching. Android CI should compile the app, run unit tests, and package the APK. A successful CI run only verifies the implementation and packaging; physical LG / other TV discovery, folder browsing and real media decoding must still be verified on hardware.
