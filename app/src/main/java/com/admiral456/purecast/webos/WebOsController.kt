@@ -204,6 +204,19 @@ class WebOsController(context: Context) {
         )
     }
 
+    suspend fun stopMediaViewer(tv: WebOsTv, sessionId: String?) {
+        if (!sessionId.isNullOrBlank()) {
+            closeMediaViewer(tv, sessionId)
+        } else {
+            sendSsapRequest(
+                tv = tv,
+                commandUri = MEDIA_CONTROLS_STOP_URI,
+                payload = JSONObject(),
+                commandId = "purecast_stop_media_viewer"
+            )
+        }
+    }
+
     /**
      * Opens one authenticated SSAP websocket, reuses the saved pairing key and
      * waits for the actual command response. The URL and payload are chosen by
@@ -367,6 +380,7 @@ class WebOsController(context: Context) {
         private const val OPEN_BROWSER_URI = "ssap://system.launcher/open"
         private const val MEDIA_VIEWER_OPEN_URI = "ssap://media.viewer/open"
         private const val MEDIA_VIEWER_CLOSE_URI = "ssap://media.viewer/close"
+        private const val MEDIA_CONTROLS_STOP_URI = "ssap://media.controls/stop"
         private const val APP_VERSION = "0.29.0"
         private const val DEFAULT_DISCOVERY_TIMEOUT_MS = 4_000L
         private const val REGISTER_TIMEOUT_MS = 12_000L
