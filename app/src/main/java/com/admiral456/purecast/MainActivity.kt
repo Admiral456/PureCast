@@ -730,9 +730,11 @@ private fun PureCastScreen(
 
             delay(200L)
             val now = SystemClock.elapsedRealtime()
-            if (!ambientPaused) {
-                activeElapsedMillis += (now - lastTick).coerceAtLeast(0L)
-            }
+            activeElapsedMillis = AmbientPresentationPlan.accumulateActiveTime(
+                currentMillis = activeElapsedMillis,
+                elapsedSinceLastTickMillis = now - lastTick,
+                isPaused = ambientPaused
+            )
             lastTick = now
 
             if (now < nextPollAt) {
@@ -863,13 +865,12 @@ private fun PureCastScreen(
                         while (activeElapsedMillis < intervalMillis) {
                             delay(200L)
                             val now = SystemClock.elapsedRealtime()
-                            if (ambientPaused) {
-                                // Exclude the whole paused interval from the photo timer.
-                                lastTick = now
-                            } else {
-                                activeElapsedMillis += (now - lastTick).coerceAtLeast(0L)
-                                lastTick = now
-                            }
+                            activeElapsedMillis = AmbientPresentationPlan.accumulateActiveTime(
+                                currentMillis = activeElapsedMillis,
+                                elapsedSinceLastTickMillis = now - lastTick,
+                                isPaused = ambientPaused
+                            )
+                            lastTick = now
                         }
                         true
                     }
