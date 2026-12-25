@@ -1665,7 +1665,7 @@ private fun PureCastScreen(
                                 } catch (error: Exception) {
                                     isError = true
                                     status = error.message ?: "Vyhledávání DLNA televizorů selhalo."
-                                }                                } finally {
+                                } finally {
                                     isScanning = false
                                 }
                             }
@@ -1807,6 +1807,7 @@ private fun PureCastScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
                     OutlinedButton(
                         onClick = {
                             scope.launch {
@@ -1876,7 +1877,6 @@ private fun PureCastScreen(
                                 }
                             }
                         }
-                    }
                     }
                 }
             }
