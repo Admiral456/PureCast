@@ -7,19 +7,23 @@ package com.admiral456.purecast.server
  */
 internal class MediaTransferCoverage {
     private val completedRanges = mutableListOf<LongRange>()
+    private var resourceLength: Long? = null
 
     @Synchronized
     fun record(start: Long, endInclusive: Long, totalLength: Long): Boolean {
         if (totalLength <= 0L || start < 0L || endInclusive < start || endInclusive >= totalLength) {
             return false
         }
+        val knownLength = resourceLength
+        if (knownLength != null && knownLength != totalLength) return false
+        resourceLength = totalLength
         completedRanges += start..endInclusive
         return isCompleteLocked(totalLength)
     }
 
     @Synchronized
-    fun isComplete(totalLength: Long): Boolean =
-        totalLength > 0L && isCompleteLocked(totalLength)
+    fun isComplete(): Boolean =
+        resourceLength?.takeIf { it > 0L }?.let(::isCompleteLocked) ?: false
 
     private fun isCompleteLocked(totalLength: Long): Boolean {
         var nextRequiredByte = 0L
