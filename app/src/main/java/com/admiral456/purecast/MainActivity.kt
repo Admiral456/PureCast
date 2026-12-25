@@ -762,6 +762,8 @@ private fun PureCastScreen(
             }
             PureCastPlaybackService.stop(appContext)
             playingDevice = null
+            playingWebOsTv = null
+            webOsMediaViewerSessionId = null
             playingFile = null
             playingTitle = null
             browserUrl = null
@@ -1022,6 +1024,8 @@ private fun PureCastScreen(
                 browserPairingError = null
                 browserPaired = false
                 playingDevice = null
+                playingWebOsTv = null
+                webOsMediaViewerSessionId = null
                 playingFile = null
                 playingTitle = "Ambient Mode – automatická prezentace"
                 playingSharedEntryId = null
@@ -1140,6 +1144,8 @@ private fun PureCastScreen(
                 browserPairingError = null
                 browserPaired = false
                 playingDevice = null
+                playingWebOsTv = null
+                webOsMediaViewerSessionId = null
                 playingFile = file
                 playingTitle = file.displayName
                 playingSharedEntryId = null
@@ -1370,6 +1376,8 @@ private fun PureCastScreen(
                 PureCastPlaybackService.start(appContext)
                 controller.play(device, entry.mediaUrl, entry.title, entry.mimeType)
                 playingDevice = device
+                playingWebOsTv = null
+                webOsMediaViewerSessionId = null
                 playingFile = null
                 playingTitle = entry.title
                 playingSharedEntryId = entry.id
@@ -2171,7 +2179,9 @@ private fun PureCastScreen(
                                         isBusy = busyLabel == file.displayName,
                                         isQueued = isQueued,
                                         canPlayDlna = directPlaybackDevice != null && busyLabel == null && file.isPlayableMedia,
-                                        canPlayBrowser = directPlaybackDevice == null && busyLabel == null && file.isPlayableMedia,
+                                        canPlayMediaViewer = selectedWebOsDevice != null && busyLabel == null && file.isPlayableMedia,
+                                        canPlayBrowser = directPlaybackDevice == null && selectedWebOsDevice == null &&
+                                            busyLabel == null && file.isPlayableMedia,
                                         canAddToQueue = file.isPlayableMedia && !isQueued,
                                         hasSharedQueue = sharedCredentials != null,
                                         canAddToSharedQueue = sharedCredentials != null && !sharedBusy && file.isPlayableMedia,
@@ -2189,6 +2199,7 @@ private fun PureCastScreen(
                                                 playOn(device, file)
                                             }
                                         },
+                                        onPlayMediaViewer = { prepareLgMediaViewer(file) },
                                         onPlayBrowser = { prepareBrowser(file) },
                                         onAddToQueue = { addToQueue(file) },
                                         onAddToSharedQueue = { addToSharedQueue(file) }
@@ -2534,7 +2545,47 @@ private fun PureCastScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(playingTitle.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(playingDevice?.friendlyName ?: "Režim prohlížeče televize", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            playingDevice?.friendlyName
+                                ?: playingWebOsTv?.displayName?.plus(" · nativní LG Media Viewer")
+                                ?: "Režim prohlížeče televize",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (playingWebOsTv != null) {
+                            StatusMessage(
+                                "Přehrávání běží v nativním LG Media Vieweru, nikoliv na webové stránce PureCastu.",
+                                error = false
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val targetTv = playingWebOsTv
+                                    if (targetTv != null) scope.launch {
+                                        busyLabel = "Zastavuji LG Media Viewer…"
+                                        try {
+                                            webOsController.stopMediaViewer(targetTv, webOsMediaViewerSessionId)
+                                            status = "Nativní přehrávání na LG televizi bylo ukončeno."
+                                            isError = false
+                                        } catch (error: Exception) {
+                                            status = error.message ?: "LG Media Viewer se nepodařilo ukončit."
+                                            isError = true
+                                        } finally {
+                                            PureCastPlaybackService.stop(appContext)
+                                            playingFile = null
+                                            playingTitle = null
+                                            playingSharedEntryId = null
+                                            playingDevice = null
+                                            playingWebOsTv = null
+                                            webOsMediaViewerSessionId = null
+                                            browserUrl = null
+                                            busyLabel = null
+                                        }
+                                    }
+                                },
+                                enabled = busyLabel == null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Zastavit nativní přehrávání") }
+                        }
                         if (ambientActive) {
                             StatusMessage(
                                 if (ambientPaused) "Ambient prezentace je pozastavená." else "Ambient prezentace automaticky střídá fotografie.",
