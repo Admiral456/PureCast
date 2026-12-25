@@ -107,7 +107,6 @@ class WebOsController(context: Context) {
                                     "MX: 2\r\n" +
                                     "ST: $target\r\n\r\n"
                                 ).toByteArray(Charsets.UTF_8)
-                                ).toByteArray(Charsets.UTF_8)
                             socket.send(DatagramPacket(request, request.size, destination, SSDP_PORT))
                         }
                         if (round == 0) delay(180L)
