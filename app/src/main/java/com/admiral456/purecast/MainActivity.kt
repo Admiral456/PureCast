@@ -1604,7 +1604,7 @@ private fun PureCastScreen(
                                         else -> "Nalezeno ${found.size} kompatibilních DLNA přehrávačů."
                                     }
                                     status = if (scanWarnings.isEmpty()) scanSummary
-                                    else scanSummary + "\\nČástečná chyba vyhledávání: " + scanWarnings.joinToString(" | ")
+                                    else scanSummary + "\nČástečná chyba vyhledávání: " + scanWarnings.joinToString(" | ")
                                 } catch (error: Exception) {
                                     isError = true
                                     status = error.message ?: "Vyhledávání televizí selhalo."
