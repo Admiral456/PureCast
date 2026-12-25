@@ -48,7 +48,7 @@ class DlnaDiscovery(context: Context) {
             acquire()
         }
         val locations = linkedMapOf<String, InetAddress>()
-        // Older LG webOS builds can answer to different UPnP search targets.
+        // Query the UPnP root device plus DLNA MediaRenderer and its core services.
         val searchTargets = listOf(
             "upnp:rootdevice",
             "urn:schemas-upnp-org:device:MediaRenderer:1",
@@ -60,6 +60,8 @@ class DlnaDiscovery(context: Context) {
 
         try {
             MulticastSocket(null).use { socket ->
+                socket.reuseAddress = true
+                socket.soTimeout = 300
                 if (localIpv4 != null) {
                     // Multicast traffic must leave through the same interface as the local TV subnet.
                     runCatching { NetworkInterface.getByInetAddress(localIpv4) }
@@ -88,8 +90,6 @@ class DlnaDiscovery(context: Context) {
                         )
                     }
                 }
-                socket.soTimeout = 300
-                socket.reuseAddress = true
                 val destination = InetAddress.getByName("239.255.255.250")
                 // Repeat a short discovery burst because older TVs can miss one query
                 // while their network renderer service is waking up.
@@ -118,8 +118,8 @@ class DlnaDiscovery(context: Context) {
                             if (colon <= 0) null else if (
                                 line.substring(0, colon).trim().equals("LOCATION", ignoreCase = true)
                             ) line.substring(colon + 1).trim() else null
-                        }.firstOrNull()?.takeIf {
-                            DlnaUrlPolicy.isLocationFromSource(it, packet.address)
+                        }.firstOrNull()?.let {
+                            DlnaUrlPolicy.locationForSource(it, packet.address)
                         }
                         if (location != null) locations.putIfAbsent(location, packet.address)
                     } catch (_: java.net.SocketTimeoutException) {
@@ -131,7 +131,7 @@ class DlnaDiscovery(context: Context) {
             if (multicastLock.isHeld) multicastLock.release()
         }
         return locations.mapNotNull { (location, sourceAddress) ->
-            val targetNetwork = WifiNetworkResolver.networkForAddress(appContext, sourceAddress)
+            val targetNetwork = wifiNetwork ?: WifiNetworkResolver.networkForAddress(appContext, sourceAddress)
             loadRendererDescription(location, sourceAddress, targetNetwork)
         }.distinctBy { it.id }
     }
@@ -193,7 +193,14 @@ class DlnaDiscovery(context: Context) {
             if (serviceType == null || controlPath == null) return null
             val urlBaseNodes = document.elementsByLocalName("URLBase")
             val urlBaseText = urlBaseNodes.item(0)?.textContent?.trim().orEmpty()
-            val controlBase = if (urlBaseText.isNotBlank()) URL(urlBaseText) else URL(location)
+            val controlBase = if (urlBaseText.isNotBlank()) {
+                val advertisedBase = URL(URL(location), urlBaseText)
+                val safeBase = DlnaUrlPolicy.locationForSource(advertisedBase.toExternalForm(), sourceAddress)
+                    ?: return null
+                URL(safeBase)
+            } else {
+                URL(location)
+            }
             if (!DlnaUrlPolicy.isSameDeviceUrl(location, controlBase.toExternalForm())) return null
             val resolvedControlUrl = URL(controlBase, controlPath).toExternalForm()
             if (!DlnaUrlPolicy.isSameDeviceUrl(location, resolvedControlUrl)) return null
