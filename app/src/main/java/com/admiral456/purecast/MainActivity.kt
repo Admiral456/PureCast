@@ -605,14 +605,14 @@ private fun PureCastScreen(
         }
         busyLabel = file.displayName
         isError = false
-        status = "Připravuji nativní LG Media Viewer: \${file.displayName}"
+        status = "Připravuji nativní LG Media Viewer: ${file.displayName}"
         return try {
             PureCastPlaybackService.start(appContext)
             val mediaUrl = withContext(Dispatchers.IO) {
                 PureCastRuntime.getMediaServer(appContext).publish(file)
             }
             status = if (webOsController.isPaired(tv)) {
-                "Otevírám nativní přehrávač na \${tv.displayName}…"
+                "Otevírám nativní přehrávač na ${tv.displayName}…"
             } else {
                 "Na televizi potvrď první připojení PureCastu…"
             }
