@@ -60,6 +60,8 @@ class DlnaDiscovery(context: Context) {
 
         try {
             MulticastSocket(null).use { socket ->
+                socket.reuseAddress = true
+                socket.soTimeout = 300
                 if (localIpv4 != null) {
                     // Multicast traffic must leave through the same interface as the local TV subnet.
                     runCatching { NetworkInterface.getByInetAddress(localIpv4) }
@@ -88,8 +90,6 @@ class DlnaDiscovery(context: Context) {
                         )
                     }
                 }
-                socket.soTimeout = 300
-                socket.reuseAddress = true
                 val destination = InetAddress.getByName("239.255.255.250")
                 // Repeat a short discovery burst because older TVs can miss one query
                 // while their network renderer service is waking up.
