@@ -31,10 +31,13 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 private data class PublishedMedia(
     val media: MediaFile,
-    val expiresAtMillis: Long
+    val expiresAtMillis: Long,
+    val transferCoverage: MediaTransferCoverage = MediaTransferCoverage()
 )
 
 private data class AmbientMediaItem(
@@ -136,6 +139,32 @@ class LocalMediaServer(private val context: Context) : Closeable {
         val token = parsed.lastPathSegment ?: return mediaUrl
         return parsed.buildUpon().path("/tv/$token").build().toString()
     }
+
+    /**
+     * Waits until a TV has successfully received every byte of the published
+     * media resource. This is used by photo presentations so the display timer
+     * cannot expire before the TV has actually downloaded the image.
+     */
+    suspend fun awaitMediaDelivered(
+        mediaUrl: String,
+        timeoutMs: Long = MEDIA_DELIVERY_TIMEOUT_MS
+    ): Boolean {
+        require(timeoutMs in 1L..MAX_MEDIA_DELIVERY_TIMEOUT_MS) {
+            "Časový limit přenosu média je mimo povolený rozsah."
+        }
+        val uri = Uri.parse(mediaUrl)
+        if (!uri.path.orEmpty().startsWith("/media/")) return false
+        val token = uri.lastPathSegment?.takeIf { it.matches(TOKEN_PATTERN) } ?: return false
+        val published = mediaByToken[token] ?: return false
+        val totalLength = published.media.sizeBytes ?: return false
+        return withTimeoutOrNull(timeoutMs) {
+            while (!published.transferCoverage.isComplete(totalLength)) {
+                delay(MEDIA_DELIVERY_POLL_INTERVAL_MS)
+            }
+            true
+        } ?: false
+    }
+
 
     fun verifyBrowserPairing(browserUrl: String, code: String): TvPairingResult {
         val token = tokenFromUrl(browserUrl) ?: return TvPairingResult.NOT_FOUND
@@ -374,6 +403,13 @@ class LocalMediaServer(private val context: Context) : Closeable {
                     }
                 }
                 output.flush()
+                if (contentLength > 0L && totalLength > 0L) {
+                    published.transferCoverage.record(
+                        start = start,
+                        endInclusive = start + contentLength - 1L,
+                        totalLength = totalLength
+                    )
+                }
             }
         }
     }
@@ -1072,6 +1108,9 @@ class LocalMediaServer(private val context: Context) : Closeable {
         private const val MAX_QUEUED_CLIENTS = 32
         private const val CLIENT_KEEP_ALIVE_SECONDS = 30L
         private const val TOKEN_LIFETIME_MS = 6 * 60 * 60 * 1_000L
+        private const val MEDIA_DELIVERY_TIMEOUT_MS = 20_000L
+        private const val MAX_MEDIA_DELIVERY_TIMEOUT_MS = 60_000L
+        private const val MEDIA_DELIVERY_POLL_INTERVAL_MS = 100L
         private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_-]{43}$")
         private const val QR_IMAGE_SIZE = 320
         private const val MAX_AMBIENT_ITEMS = 150
