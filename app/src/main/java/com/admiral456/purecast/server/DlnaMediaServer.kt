@@ -1,0 +1,889 @@
+package com.admiral456.purecast.server
+
+import android.content.Context
+import android.content.res.AssetFileDescriptor
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import com.admiral456.purecast.media.MediaFile
+import com.admiral456.purecast.network.WifiNetworkResolver
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.File
+import java.net.DatagramPacket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+
+/**
+ * Publishes the selected PureCast library as a UPnP AV MediaServer.
+ *
+ * The TV is the control point and pulls original media bytes from this phone.
+ * No cloud relay, browser page, screen mirroring or transcoding is involved.
+ */
+class DlnaMediaServer(private val context: Context) : Closeable {
+    private val appContext = context.applicationContext
+    private val stateLock = Any()
+    private val mediaById = ConcurrentHashMap<String, MediaFile>()
+    private val clientSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val subscriptions = ConcurrentHashMap<String, Long>()
+    @Volatile private var httpServer: ServerSocket? = null
+    @Volatile private var httpAcceptThread: Thread? = null
+    @Volatile private var httpExecutor: ExecutorService? = null
+    @Volatile private var ssdpSocket: MulticastSocket? = null
+    @Volatile private var ssdpThread: Thread? = null
+    @Volatile private var multicastLock: WifiManager.MulticastLock? = null
+    @Volatile private var localAddress: Inet4Address? = null
+    @Volatile private var httpBaseUrl: String? = null
+    @Volatile private var deviceUdn: String? = null
+    @Volatile private var sessionToken: String? = null
+
+    val isRunning: Boolean
+        get() = httpServer?.isClosed == false && ssdpSocket?.isClosed == false
+
+    val baseUrl: String?
+        get() = httpBaseUrl
+
+    @Throws(IllegalStateException::class)
+    fun start(media: List<MediaFile>): String = synchronized(stateLock) {
+        val playable = media
+            .filter { it.isPlayableMedia }
+            .distinctBy { it.uri }
+            .take(MAX_MEDIA_ITEMS)
+        require(playable.isNotEmpty()) {
+            "Nejdříve v PureCast načti galerii nebo vyber alespoň jednu fotografii či video."
+        }
+        stopLocked()
+
+        val address = WifiNetworkResolver.activeWifiIpv4(appContext)
+            ?: WifiNetworkResolver.localLanIpv4(appContext)
+            ?: throw IllegalStateException(
+                "Telefon nemá použitelnou místní IPv4 adresu. Připoj ho k domácí Wi-Fi síti."
+            )
+        if (!address.isSiteLocalAddress || address.isLoopbackAddress) {
+            throw IllegalStateException("PureCast může sdílet obsah pouze v místní síti.")
+        }
+
+        val token = UUID.randomUUID().toString().replace("-", "")
+        val udn = "uuid:" + UUID.randomUUID()
+        val server = ServerSocket()
+        server.reuseAddress = true
+        try {
+            server.bind(InetSocketAddress(address, 0), 24)
+            localAddress = address
+            httpBaseUrl = "http://${address.hostAddress}:${server.localPort}"
+            deviceUdn = udn
+            sessionToken = token
+            playable.forEachIndexed { index, file ->
+                val prefix = if (file.isImage) "photo" else "video"
+                mediaById["${prefix}_${index + 1}"] = file
+            }
+            httpServer = server
+            httpExecutor = newClientExecutor()
+            httpAcceptThread = Thread({ acceptHttpClients(server) }, "PureCast-DLNA-HTTP").apply {
+                isDaemon = true
+                start()
+            }
+            startSsdp(address)
+            announceAlive()
+            httpBaseUrl!!
+        } catch (error: Exception) {
+            runCatching { server.close() }
+            stopLocked()
+            throw IllegalStateException(
+                error.message?.takeIf { it.isNotBlank() }
+                    ?: "DLNA MediaServer se nepodařilo spustit v místní síti.",
+                error
+            )
+        }
+    }
+
+    fun stop() = synchronized(stateLock) { stopLocked() }
+
+    private fun stopLocked() {
+        announceByebye()
+        ssdpSocket?.let { socket -> runCatching { socket.close() } }
+        ssdpSocket = null
+        ssdpThread = null
+        multicastLock?.let { lock ->
+            runCatching { if (lock.isHeld) lock.release() }
+        }
+        multicastLock = null
+
+        httpServer?.let { runCatching { it.close() } }
+        httpServer = null
+        httpAcceptThread = null
+        clientSockets.forEach { runCatching { it.close() } }
+        clientSockets.clear()
+        httpExecutor?.shutdownNow()
+        httpExecutor = null
+
+        mediaById.clear()
+        subscriptions.clear()
+        localAddress = null
+        httpBaseUrl = null
+        deviceUdn = null
+        sessionToken = null
+    }
+
+    private fun newClientExecutor(): ExecutorService =
+        ThreadPoolExecutor(
+            MIN_CLIENT_THREADS,
+            MAX_CLIENT_THREADS,
+            CLIENT_KEEP_ALIVE_SECONDS,
+            TimeUnit.SECONDS,
+            ArrayBlockingQueue(MAX_QUEUED_CLIENTS),
+            ThreadFactory { task ->
+                Thread(task, "PureCast-DLNA-client").apply { isDaemon = true }
+            },
+            ThreadPoolExecutor.AbortPolicy()
+        )
+
+    private fun acceptHttpClients(server: ServerSocket) {
+        while (!server.isClosed) {
+            try {
+                val client = server.accept()
+                clientSockets.add(client)
+                try {
+                    httpExecutor?.execute {
+                        try {
+                            handleHttpClient(client)
+                        } finally {
+                            clientSockets.remove(client)
+                        }
+                    } ?: run {
+                        clientSockets.remove(client)
+                        client.close()
+                    }
+                } catch (_: RejectedExecutionException) {
+                    clientSockets.remove(client)
+                    runCatching { writeResponse(client, 503, "Server Busy", "Server Busy") }
+                    runCatching { client.close() }
+                }
+            } catch (_: SocketException) {
+                if (server.isClosed) return
+            } catch (_: Exception) {
+                if (server.isClosed) return
+            }
+        }
+    }
+
+    private data class HttpRequest(
+        val method: String,
+        val path: String,
+        val headers: Map<String, String>,
+        val body: ByteArray
+    )
+
+    private class HttpRequestException(val status: Int, val reason: String) : Exception(reason)
+
+    private fun handleHttpClient(client: Socket) {
+        client.use { socket ->
+            socket.soTimeout = HTTP_READ_TIMEOUT_MS
+            val request = try {
+                readHttpRequest(socket)
+            } catch (error: HttpRequestException) {
+                writeResponse(socket, error.status, error.reason, error.reason)
+                return
+            } catch (_: Exception) {
+                writeResponse(socket, 400, "Bad Request", "Neplatný HTTP požadavek.")
+                return
+            } ?: return
+
+            when {
+                request.path == DEVICE_DESCRIPTION_PATH && request.method in GET_METHODS ->
+                    writeResponse(socket, 200, "OK", deviceDescription(), XML_CONTENT_TYPE, request.method == "HEAD")
+                request.path == CONTENT_DIRECTORY_SCPD_PATH && request.method in GET_METHODS ->
+                    writeResponse(socket, 200, "OK", CONTENT_DIRECTORY_SCPD, XML_CONTENT_TYPE, request.method == "HEAD")
+                request.path == CONNECTION_MANAGER_SCPD_PATH && request.method in GET_METHODS ->
+                    writeResponse(socket, 200, "OK", CONNECTION_MANAGER_SCPD, XML_CONTENT_TYPE, request.method == "HEAD")
+                request.path == CONTENT_DIRECTORY_CONTROL_PATH && request.method == "POST" ->
+                    handleSoapRequest(socket, request, DlnaSsdpProtocol.CONTENT_DIRECTORY)
+                request.path == CONNECTION_MANAGER_CONTROL_PATH && request.method == "POST" ->
+                    handleSoapRequest(socket, request, DlnaSsdpProtocol.CONNECTION_MANAGER)
+                request.path == CONTENT_DIRECTORY_EVENT_PATH && request.method in setOf("SUBSCRIBE", "UNSUBSCRIBE") ->
+                    handleEventSubscription(socket, request)
+                request.path == CONNECTION_MANAGER_EVENT_PATH && request.method in setOf("SUBSCRIBE", "UNSUBSCRIBE") ->
+                    handleEventSubscription(socket, request)
+                request.path.startsWith(MEDIA_PATH_PREFIX) && request.method in GET_METHODS ->
+                    handleMediaRequest(socket, request)
+                else -> writeResponse(socket, 404, "Not Found", "Požadovaný DLNA prostředek nebyl nalezen.")
+            }
+        }
+    }
+
+    private fun readHttpRequest(socket: Socket): HttpRequest? {
+        val input = socket.getInputStream()
+        val headerBytes = ByteArrayOutputStream()
+        val terminator = byteArrayOf(13, 10, 13, 10)
+        var matched = 0
+        while (headerBytes.size() < MAX_HEADER_BYTES) {
+            val next = input.read()
+            if (next < 0) return null
+            headerBytes.write(next)
+            matched = when {
+                next == terminator[matched].toInt() -> matched + 1
+                next == 13 -> 1
+                else -> 0
+            }
+            if (matched == terminator.size) break
+        }
+        if (matched != terminator.size) throw HttpRequestException(431, "Request Header Fields Too Large")
+
+        val lines = String(headerBytes.toByteArray(), Charsets.ISO_8859_1).split("\r\n")
+        val requestLine = lines.firstOrNull()?.trim()?.split(Regex("\\s+")) ?: emptyList()
+        if (requestLine.size < 2) throw HttpRequestException(400, "Bad Request")
+        val headers = lines.drop(1).mapNotNull { line ->
+            val colon = line.indexOf(':')
+            if (colon <= 0) null
+            else line.substring(0, colon).trim().lowercase() to line.substring(colon + 1).trim()
+        }.toMap()
+        val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
+        if (contentLength < 0L || contentLength > MAX_SOAP_BODY_BYTES) {
+            throw HttpRequestException(413, "Payload Too Large")
+        }
+        val body = ByteArray(contentLength.toInt())
+        if (body.isNotEmpty()) DataInputStream(input).readFully(body)
+        val target = requestLine[1]
+        val path = target.substringBefore('?').substringBefore('#')
+        return HttpRequest(requestLine[0].uppercase(), path, headers, body)
+    }
+
+    private fun handleSoapRequest(
+        socket: Socket,
+        request: HttpRequest,
+        serviceType: String
+    ) {
+        val parsed = try {
+            parseSoapAction(request.body)
+        } catch (_: Exception) {
+            writeSoapFault(socket, 402, "Invalid Args")
+            return
+        }
+        val soapHeaderAction = request.headers["soapaction"]
+            ?.trim()
+            ?.trim('"')
+            ?.substringAfterLast('#')
+            ?.takeIf { it.isNotBlank() }
+        val actionName = soapHeaderAction ?: parsed.first
+        if (actionName != parsed.first) {
+            writeSoapFault(socket, 401, "Invalid Action")
+            return
+        }
+        val args = parsed.second
+        try {
+            val responseFields = when (serviceType) {
+                DlnaSsdpProtocol.CONTENT_DIRECTORY -> when (actionName) {
+                    "Browse" -> {
+                        val page = DlnaMediaCatalog.browse(
+                            entries = catalogEntries(),
+                            objectId = args["ObjectID"].orEmpty(),
+                            browseFlag = args["BrowseFlag"].orEmpty(),
+                            startingIndex = args["StartingIndex"]?.toIntOrNull() ?: 0,
+                            requestedCount = args["RequestedCount"]?.toIntOrNull() ?: 0,
+                            sortCriteria = args["SortCriteria"].orEmpty()
+                        ) ?: throw UpnpActionException(701, "No Such Object")
+                        listOf(
+                            "Result" to page.didlXml,
+                            "NumberReturned" to page.numberReturned.toString(),
+                            "TotalMatches" to page.totalMatches.toString(),
+                            "UpdateID" to page.updateId.toString()
+                        )
+                    }
+                    "GetSystemUpdateID" -> listOf("Id" to "1")
+                    "GetSearchCapabilities" -> listOf("SearchCaps" to "")
+                    "GetSortCapabilities" -> listOf("SortCaps" to "dc:title,upnp:class,dc:date")
+                    else -> throw UpnpActionException(401, "Invalid Action")
+                }
+                DlnaSsdpProtocol.CONNECTION_MANAGER -> when (actionName) {
+                    "GetProtocolInfo" ->
+                        listOf("Source" to DlnaMediaCatalog.protocolInfo(catalogEntries()), "Sink" to "")
+                    "GetCurrentConnectionIDs" -> listOf("ConnectionIDs" to "")
+                    "GetCurrentConnectionInfo" -> listOf(
+                        "RcsID" to "-1",
+                        "AVTransportID" to "-1",
+                        "ProtocolInfo" to "http-get:*:*:*",
+                        "PeerConnectionManager" to "",
+                        "PeerConnectionID" to "-1",
+                        "Direction" to "Output",
+                        "Status" to "OK"
+                    )
+                    else -> throw UpnpActionException(401, "Invalid Action")
+                }
+                else -> throw UpnpActionException(401, "Invalid Action")
+            }
+            writeResponse(
+                socket,
+                200,
+                "OK",
+                soapResponse(actionName, serviceType, responseFields),
+                SOAP_CONTENT_TYPE,
+                extraHeaders = listOf("EXT:")
+            )
+        } catch (error: UpnpActionException) {
+            writeSoapFault(socket, error.code, error.message ?: "UPnP Action Failed")
+        } catch (_: Exception) {
+            writeSoapFault(socket, 501, "Action Failed")
+        }
+    }
+
+    private data class UpnpActionException(val code: Int, override val message: String) : Exception(message)
+
+    private fun parseSoapAction(body: ByteArray): Pair<String, Map<String, String>> {
+        require(body.isNotEmpty()) { "Empty SOAP body" }
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            isXIncludeAware = false
+            isExpandEntityReferences = false
+        }
+        val document = factory.newDocumentBuilder().parse(body.inputStream())
+        val bodies = document.getElementsByTagNameNS(SOAP_NAMESPACE, "Body")
+        val bodyElement = bodies.item(0) as? Element ?: error("SOAP Body missing")
+        val actionElement = bodyElement.childElements().firstOrNull() ?: error("SOAP action missing")
+        val actionName = actionElement.localName ?: actionElement.nodeName.substringAfter(':')
+        val args = actionElement.childElements().associate { element ->
+            (element.localName ?: element.nodeName.substringAfter(':')) to element.textContent.orEmpty().trim()
+        }
+        return actionName to args
+    }
+
+    private fun Element.childElements(): List<Element> = buildList {
+        val nodes = childNodes
+        for (index in 0 until nodes.length) {
+            val node = nodes.item(index)
+            if (node is Element) add(node)
+        }
+    }
+
+    private fun soapResponse(
+        action: String,
+        serviceType: String,
+        fields: List<Pair<String, String>>
+    ): String {
+        val body = fields.joinToString("") { (name, value) ->
+            "<$name>${DlnaMediaCatalog.xmlEscape(value)}</$name>"
+        }
+        return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<s:Envelope xmlns:s=\"$SOAP_NAMESPACE\" " +
+            "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">" +
+            "<s:Body><u:${action}Response xmlns:u=\"$serviceType\">$body</u:${action}Response></s:Body></s:Envelope>"
+    }
+
+    private fun writeSoapFault(socket: Socket, code: Int, description: String) {
+        val body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<s:Envelope xmlns:s=\"$SOAP_NAMESPACE\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">" +
+            "<s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring>" +
+            "<detail><UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\">" +
+            "<errorCode>$code</errorCode><errorDescription>${DlnaMediaCatalog.xmlEscape(description)}</errorDescription>" +
+            "</UPnPError></detail></s:Fault></s:Body></s:Envelope>"
+        writeResponse(socket, 500, "Internal Server Error", body, SOAP_CONTENT_TYPE)
+    }
+
+    private fun handleEventSubscription(socket: Socket, request: HttpRequest) {
+        val sid = request.headers["sid"]
+        if (request.method == "UNSUBSCRIBE") {
+            if (sid.isNullOrBlank() || subscriptions.remove(sid) == null) {
+                writeResponse(socket, 412, "Precondition Failed", "")
+            } else {
+                writeResponse(socket, 200, "OK", "")
+            }
+            return
+        }
+        if (sid.isNullOrBlank()) {
+            val callback = request.headers["callback"]
+            val nt = request.headers["nt"]
+            if (callback.isNullOrBlank() || !nt.equals("upnp:event", ignoreCase = true)) {
+                writeResponse(socket, 412, "Precondition Failed", "")
+                return
+            }
+            val subscriptionId = "uuid:${UUID.randomUUID()}"
+            subscriptions[subscriptionId] = System.currentTimeMillis() + SUBSCRIPTION_LIFETIME_MS
+            writeResponse(
+                socket,
+                200,
+                "OK",
+                "",
+                extraHeaders = listOf(
+                    "SID: $subscriptionId",
+                    "TIMEOUT: Second-1800"
+                )
+            )
+        } else if (subscriptions.containsKey(sid)) {
+            subscriptions[sid] = System.currentTimeMillis() + SUBSCRIPTION_LIFETIME_MS
+            writeResponse(
+                socket,
+                200,
+                "OK",
+                "",
+                extraHeaders = listOf("SID: $sid", "TIMEOUT: Second-1800")
+            )
+        } else {
+            writeResponse(socket, 412, "Precondition Failed", "")
+        }
+        pruneSubscriptions()
+    }
+
+    private fun handleMediaRequest(socket: Socket, request: HttpRequest) {
+        val prefix = "$MEDIA_PATH_PREFIX/"
+        val remainder = request.path.removePrefix(prefix)
+        val parts = remainder.split('/')
+        if (parts.size != 2 || parts[0] != sessionToken) {
+            writeResponse(socket, 404, "Not Found", "")
+            return
+        }
+        val media = mediaById[parts[1]]
+        if (media == null) {
+            writeResponse(socket, 404, "Media Not Found", "")
+            return
+        }
+        val descriptor = try {
+            openMediaDescriptor(media) 
+        } catch (_: Exception) {
+            null
+        }
+        if (descriptor == null) {
+            writeResponse(socket, 404, "Media Not Available", "")
+            return
+        }
+
+        descriptor.use { asset ->
+            val totalLength = if (asset.length >= 0L) asset.length else media.sizeBytes ?: -1L
+            val rangePlan = RangeRequestPolicy.resolve(request.headers["range"], totalLength)
+            if (rangePlan.unsatisfiable) {
+                val output = BufferedOutputStream(socket.getOutputStream())
+                output.write(
+                    ("HTTP/1.1 416 Range Not Satisfiable\r\n" +
+                        "Content-Range: bytes */$totalLength\r\n" +
+                        "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                )
+                output.flush()
+                return
+            }
+            val range = rangePlan.range
+            val start = range?.start ?: 0L
+            val length = range?.length ?: totalLength
+            val status = if (range != null) 206 else 200
+            val output = BufferedOutputStream(socket.getOutputStream())
+            val headers = StringBuilder()
+                .append("HTTP/1.1 ").append(status).append(if (status == 206) " Partial Content\r\n" else " OK\r\n")
+                .append("Content-Type: ").append(safeContentType(media.mimeType)).append("\r\n")
+                .append("Accept-Ranges: ").append(if (totalLength > 0L) "bytes" else "none").append("\r\n")
+                .append("transferMode.dlna.org: ").append(if (media.isImage) "Interactive" else "Streaming").append("\r\n")
+                .append("contentFeatures.dlna.org: ").append(DLNA_FEATURES).append("\r\n")
+                .append("Cache-Control: no-store\r\n")
+                .append("Connection: close\r\n")
+            if (length >= 0L) headers.append("Content-Length: ").append(length).append("\r\n")
+            if (range != null) {
+                headers.append("Content-Range: bytes ").append(range.start).append("-")
+                    .append(range.endInclusive).append("/").append(totalLength).append("\r\n")
+            }
+            headers.append("\r\n")
+            output.write(headers.toString().toByteArray(Charsets.US_ASCII))
+            output.flush()
+            if (request.method == "HEAD") return
+
+            val input = asset.createInputStream()
+            input.use { stream ->
+                MediaStreamTransfer.skipExactly(stream, start)
+                if (length >= 0L) {
+                    MediaStreamTransfer.copyExactly(stream, output, length)
+                } else {
+                    stream.copyTo(output, STREAM_BUFFER_SIZE)
+                }
+            }
+            output.flush()
+        }
+    }
+
+    private fun openMediaDescriptor(media: MediaFile): AssetFileDescriptor? {
+        if (media.uri.scheme.equals("file", ignoreCase = true)) {
+            val file = media.uri.path?.let(::File) ?: return null
+            if (!file.isFile) return null
+            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            return AssetFileDescriptor(descriptor, 0L, file.length())
+        }
+        return appContext.contentResolver.openAssetFileDescriptor(media.uri, "r")
+    }
+
+    private fun catalogEntries(): List<DlnaCatalogEntry> {
+        val base = httpBaseUrl ?: return emptyList()
+        val token = sessionToken ?: return emptyList()
+        val photos = mutableListOf<DlnaCatalogEntry>()
+        val videos = mutableListOf<DlnaCatalogEntry>()
+        mediaById.forEach { (id, media) ->
+            val parentId = if (media.isImage) "photos" else "videos"
+            val entry = DlnaCatalogEntry(
+                id = id,
+                parentId = parentId,
+                title = media.displayName,
+                mimeType = media.mimeType,
+                sizeBytes = media.sizeBytes,
+                dateModifiedMillis = media.dateModifiedMillis,
+                isImage = media.isImage,
+                resourceUrl = "$base$MEDIA_PATH_PREFIX/$token/$id"
+            )
+            if (media.isImage) photos += entry else videos += entry
+        }
+        return photos + videos
+    }
+
+    private fun deviceDescription(): String {
+        val base = httpBaseUrl ?: error("MediaServer is not running")
+        val udn = deviceUdn ?: error("MediaServer is not running")
+        val address = localAddress?.hostAddress.orEmpty()
+        return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">" +
+            "<specVersion><major>1</major><minor>0</minor></specVersion>" +
+            "<URLBase>$base/</URLBase>" +
+            "<device><deviceType>${DlnaSsdpProtocol.DEVICE_TYPE}</deviceType>" +
+            "<friendlyName>PureCast – telefon</friendlyName>" +
+            "<manufacturer>PureCast</manufacturer><manufacturerURL>https://github.com/Admiral456/PureCast</manufacturerURL>" +
+            "<modelDescription>Lokální knihovna fotografií a videí z telefonu</modelDescription>" +
+            "<modelName>PureCast DLNA MediaServer</modelName><modelNumber>1</modelNumber>" +
+            "<serialNumber>${DlnaMediaCatalog.xmlEscape(address)}</serialNumber>" +
+            "<UDN>$udn</UDN>" +
+            "<serviceList>" +
+            serviceDescription(
+                DlnaSsdpProtocol.CONTENT_DIRECTORY,
+                "urn:upnp-org:serviceId:ContentDirectory",
+                CONTENT_DIRECTORY_SCPD_PATH,
+                CONTENT_DIRECTORY_CONTROL_PATH,
+                CONTENT_DIRECTORY_EVENT_PATH
+            ) +
+            serviceDescription(
+                DlnaSsdpProtocol.CONNECTION_MANAGER,
+                "urn:upnp-org:serviceId:ConnectionManager",
+                CONNECTION_MANAGER_SCPD_PATH,
+                CONNECTION_MANAGER_CONTROL_PATH,
+                CONNECTION_MANAGER_EVENT_PATH
+            ) +
+            "</serviceList></device></root>"
+    }
+
+    private fun serviceDescription(
+        type: String,
+        id: String,
+        scpd: String,
+        control: String,
+        event: String
+    ): String =
+        "<service><serviceType>$type</serviceType><serviceId>$id</serviceId>" +
+            "<SCPDURL>$scpd</SCPDURL><controlURL>$control</controlURL><eventSubURL>$event</eventSubURL></service>"
+
+    private fun writeResponse(
+        socket: Socket,
+        status: Int,
+        reason: String,
+        body: String,
+        contentType: String = TEXT_CONTENT_TYPE,
+        headOnly: Boolean = false,
+        extraHeaders: List<String> = emptyList()
+    ) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val output = BufferedOutputStream(socket.getOutputStream())
+        val response = buildString {
+            append("HTTP/1.1 $status $reason\r\n")
+            if (contentType.isNotBlank()) append("Content-Type: $contentType\r\n")
+            append("Content-Length: ").append(bytes.size).append("\r\n")
+            append("Connection: close\r\n")
+            append("Cache-Control: no-store\r\n")
+            extraHeaders.forEach { append(it).append("\r\n") }
+            append("\r\n")
+        }
+        output.write(response.toByteArray(Charsets.US_ASCII))
+        if (!headOnly) output.write(bytes)
+        output.flush()
+    }
+
+    private fun startSsdp(address: Inet4Address) {
+        val networkInterface = NetworkInterface.getByInetAddress(address)
+            ?: throw IllegalStateException("Pro Wi-Fi rozhraní telefonu nebylo možné spustit DLNA vyhledávání.")
+        val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        if (wifi != null && wifi.isWifiEnabled) {
+            multicastLock = wifi.createMulticastLock("PureCast-DLNA-MediaServer").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
+
+        val socket = MulticastSocket(null)
+        try {
+            socket.reuseAddress = true
+            WifiNetworkResolver.networkForAddress(appContext, address)?.let { network ->
+                network.bindSocket(socket)
+            }
+            socket.bind(InetSocketAddress(SSDP_PORT))
+            socket.networkInterface = networkInterface
+            socket.timeToLive = SSDP_TTL
+            socket.soTimeout = SSDP_RECEIVE_TIMEOUT_MS
+            val group = InetAddress.getByName(SSDP_GROUP)
+            socket.joinGroup(InetSocketAddress(group, SSDP_PORT), networkInterface)
+            ssdpSocket = socket
+            ssdpThread = Thread({ ssdpLoop(socket) }, "PureCast-SSDP").apply {
+                isDaemon = true
+                start()
+            }
+        } catch (error: Exception) {
+            runCatching { socket.close() }
+            multicastLock?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
+            multicastLock = null
+            throw IllegalStateException(
+                "Nepodařilo se spustit DLNA/SSDP multicast. Zkontroluj, zda je telefon připojený k domácí Wi-Fi.",
+                error
+            )
+        }
+    }
+
+    private fun ssdpLoop(socket: MulticastSocket) {
+        var nextAliveAt = System.currentTimeMillis() + SSDP_ALIVE_INTERVAL_MS
+        while (!socket.isClosed) {
+            try {
+                val buffer = ByteArray(MAX_SSDP_PACKET_BYTES)
+                val packet = DatagramPacket(buffer, buffer.size)
+                socket.receive(packet)
+                val message = String(packet.data, packet.offset, packet.length, Charsets.US_ASCII)
+                handleMSearch(socket, packet, message)
+            } catch (_: SocketTimeoutException) {
+                // Periodically refresh ssdp:alive advertisements.
+            } catch (_: SocketException) {
+                if (socket.isClosed) return
+            } catch (_: Exception) {
+                if (socket.isClosed) return
+            }
+            if (!socket.isClosed && System.currentTimeMillis() >= nextAliveAt) {
+                sendNotifications(socket, "ssdp:alive")
+                nextAliveAt = System.currentTimeMillis() + SSDP_ALIVE_INTERVAL_MS
+            }
+        }
+    }
+
+    private fun handleMSearch(socket: MulticastSocket, packet: DatagramPacket, message: String) {
+        val firstLine = message.lineSequence().firstOrNull().orEmpty()
+        if (!firstLine.startsWith("M-SEARCH ", ignoreCase = true)) return
+        val headers = parseSsdpHeaders(message)
+        if (!headers["man"].orEmpty().contains("ssdp:discover", ignoreCase = true)) return
+        val searchTarget = headers["st"]?.trim().orEmpty()
+        val udn = deviceUdn ?: return
+        val targets = DlnaSsdpProtocol.targetsForSearch(searchTarget, udn)
+        if (targets.isEmpty()) return
+        val mxSeconds = headers["mx"]?.toIntOrNull()?.coerceIn(0, 3) ?: 1
+        if (mxSeconds > 0) Thread.sleep(minOf(180L, mxSeconds * 60L))
+        targets.forEach { target ->
+            val response = buildString {
+                append("HTTP/1.1 200 OK\r\n")
+                append("CACHE-CONTROL: max-age=$SSDP_MAX_AGE_SECONDS\r\n")
+                append("DATE: ").append(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(
+                    java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC)
+                )).append("\r\n")
+                append("EXT:\r\n")
+                append("LOCATION: ").append(deviceLocation()).append("\r\n")
+                append("SERVER: ").append(serverHeader()).append("\r\n")
+                append("ST: ").append(target).append("\r\n")
+                append("USN: ").append(DlnaSsdpProtocol.uniqueServiceName(udn, target)).append("\r\n")
+                append("BOOTID.UPNP.ORG: 1\r\n")
+                append("CONFIGID.UPNP.ORG: 1\r\n\r\n")
+            }.toByteArray(Charsets.US_ASCII)
+            runCatching {
+                socket.send(DatagramPacket(response, response.size, packet.address, packet.port))
+            }
+        }
+    }
+
+    private fun parseSsdpHeaders(message: String): Map<String, String> =
+        message.lineSequence().drop(1).mapNotNull { line ->
+            val colon = line.indexOf(':')
+            if (colon <= 0) null
+            else line.substring(0, colon).trim().lowercase() to line.substring(colon + 1).trim()
+        }.toMap()
+
+    private fun announceAlive() {
+        ssdpSocket?.let { sendNotifications(it, "ssdp:alive") }
+    }
+
+    private fun announceByebye() {
+        ssdpSocket?.let { sendNotifications(it, "ssdp:byebye") }
+    }
+
+    private fun sendNotifications(socket: MulticastSocket, nts: String) {
+        val address = localAddress ?: return
+        val udn = deviceUdn ?: return
+        val location = deviceLocation()
+        val group = runCatching { InetAddress.getByName(SSDP_GROUP) }.getOrNull() ?: return
+        val targets = DlnaSsdpProtocol.targetsForSearch("ssdp:all", udn)
+        targets.forEach { target ->
+            val message = buildString {
+                append("NOTIFY * HTTP/1.1\r\n")
+                append("HOST: $SSDP_GROUP:$SSDP_PORT\r\n")
+                append("CACHE-CONTROL: max-age=$SSDP_MAX_AGE_SECONDS\r\n")
+                append("LOCATION: ").append(location).append("\r\n")
+                append("NT: ").append(target).append("\r\n")
+                append("NTS: ").append(nts).append("\r\n")
+                append("SERVER: ").append(serverHeader()).append("\r\n")
+                append("USN: ").append(DlnaSsdpProtocol.uniqueServiceName(udn, target)).append("\r\n")
+                append("BOOTID.UPNP.ORG: 1\r\n")
+                append("CONFIGID.UPNP.ORG: 1\r\n\r\n")
+            }.toByteArray(Charsets.US_ASCII)
+            runCatching {
+                socket.send(DatagramPacket(message, message.size, group, SSDP_PORT))
+            }
+        }
+    }
+
+    private fun deviceLocation(): String =
+        "${httpBaseUrl ?: return ""}$DEVICE_DESCRIPTION_PATH"
+
+    private fun serverHeader(): String =
+        "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/0.41.0"
+
+    private fun pruneSubscriptions() {
+        val now = System.currentTimeMillis()
+        subscriptions.entries.removeIf { it.value <= now }
+    }
+
+    private fun safeContentType(value: String): String {
+        val normalized = value.substringBefore(';').trim().lowercase()
+        val slash = normalized.indexOf('/')
+        if (slash <= 0 || slash != normalized.lastIndexOf('/')) return "application/octet-stream"
+        val valid = normalized.indices.all { index ->
+            val character = normalized[index]
+            index == slash || character in 'a'..'z' || character in '0'..'9' ||
+                character in "!#&^_.+-"
+        }
+        return if (valid) normalized else "application/octet-stream"
+    }
+
+    override fun close() = stop()
+
+    companion object {
+        private const val MAX_MEDIA_ITEMS = 150
+        private const val MAX_HEADER_BYTES = 16_384
+        private const val MAX_SOAP_BODY_BYTES = 1_048_576
+        private const val HTTP_READ_TIMEOUT_MS = 20_000
+        private const val MIN_CLIENT_THREADS = 2
+        private const val MAX_CLIENT_THREADS = 8
+        private const val MAX_QUEUED_CLIENTS = 32
+        private const val CLIENT_KEEP_ALIVE_SECONDS = 30L
+        private const val STREAM_BUFFER_SIZE = 64 * 1024
+        private const val SSDP_GROUP = "239.255.255.250"
+        private const val SSDP_PORT = 1900
+        private const val SSDP_TTL = 2
+        private const val SSDP_MAX_AGE_SECONDS = 1800
+        private const val SSDP_RECEIVE_TIMEOUT_MS = 1000
+        private const val SSDP_ALIVE_INTERVAL_MS = 900_000L
+        private const val MAX_SSDP_PACKET_BYTES = 8_192
+        private const val SUBSCRIPTION_LIFETIME_MS = 1_800_000L
+        private const val SOAP_NAMESPACE = "http://schemas.xmlsoap.org/soap/envelope/"
+        private const val XML_CONTENT_TYPE = "text/xml; charset=\"utf-8\""
+        private const val SOAP_CONTENT_TYPE = "text/xml; charset=\"utf-8\""
+        private const val TEXT_CONTENT_TYPE = "text/plain; charset=utf-8"
+        private const val DEVICE_DESCRIPTION_PATH = "/dlna/device.xml"
+        private const val CONTENT_DIRECTORY_SCPD_PATH = "/dlna/content-directory.xml"
+        private const val CONNECTION_MANAGER_SCPD_PATH = "/dlna/connection-manager.xml"
+        private const val CONTENT_DIRECTORY_CONTROL_PATH = "/dlna/control/content-directory"
+        private const val CONNECTION_MANAGER_CONTROL_PATH = "/dlna/control/connection-manager"
+        private const val CONTENT_DIRECTORY_EVENT_PATH = "/dlna/event/content-directory"
+        private const val CONNECTION_MANAGER_EVENT_PATH = "/dlna/event/connection-manager"
+        private const val MEDIA_PATH_PREFIX = "/dlna/media"
+        private val GET_METHODS = setOf("GET", "HEAD")
+        private val DLNA_FEATURES =
+            "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+
+        private const val CONTENT_DIRECTORY_SCPD = """<?xml version="1.0" encoding="utf-8"?>
+<scpd xmlns="urn:schemas-upnp-org:service-1-0">
+ <specVersion><major>1</major><minor>0</minor></specVersion>
+ <actionList>
+  <action><name>Browse</name><argumentList>
+   <argument><name>ObjectID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ObjectID</relatedStateVariable></argument>
+   <argument><name>BrowseFlag</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_BrowseFlag</relatedStateVariable></argument>
+   <argument><name>Filter</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Filter</relatedStateVariable></argument>
+   <argument><name>StartingIndex</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Index</relatedStateVariable></argument>
+   <argument><name>RequestedCount</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
+   <argument><name>SortCriteria</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SortCriteria</relatedStateVariable></argument>
+   <argument><name>Result</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
+   <argument><name>NumberReturned</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
+   <argument><name>TotalMatches</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
+   <argument><name>UpdateID</name><direction>out</direction><relatedStateVariable>SystemUpdateID</relatedStateVariable></argument>
+  </argumentList></action>
+  <action><name>GetSystemUpdateID</name><argumentList>
+   <argument><name>Id</name><direction>out</direction><relatedStateVariable>SystemUpdateID</relatedStateVariable></argument>
+  </argumentList></action>
+  <action><name>GetSearchCapabilities</name><argumentList>
+   <argument><name>SearchCaps</name><direction>out</direction><relatedStateVariable>SearchCapabilities</relatedStateVariable></argument>
+  </argumentList></action>
+  <action><name>GetSortCapabilities</name><argumentList>
+   <argument><name>SortCaps</name><direction>out</direction><relatedStateVariable>SortCapabilities</relatedStateVariable></argument>
+  </argumentList></action>
+ </actionList>
+ <serviceStateTable>
+  <stateVariable sendEvents="yes"><name>SystemUpdateID</name><dataType>ui4</dataType><defaultValue>1</defaultValue></stateVariable>
+  <stateVariable sendEvents="no"><name>SearchCapabilities</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>SortCapabilities</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_ObjectID</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_BrowseFlag</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_Filter</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_Index</name><dataType>ui4</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_Count</name><dataType>ui4</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_SortCriteria</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_Result</name><dataType>string</dataType></stateVariable>
+ </serviceStateTable>
+</scpd>"""
+
+        private const val CONNECTION_MANAGER_SCPD = """<?xml version="1.0" encoding="utf-8"?>
+<scpd xmlns="urn:schemas-upnp-org:service-1-0">
+ <specVersion><major>1</major><minor>0</minor></specVersion>
+ <actionList>
+  <action><name>GetProtocolInfo</name><argumentList>
+   <argument><name>Source</name><direction>out</direction><relatedStateVariable>SourceProtocolInfo</relatedStateVariable></argument>
+   <argument><name>Sink</name><direction>out</direction><relatedStateVariable>SinkProtocolInfo</relatedStateVariable></argument>
+  </argumentList></action>
+  <action><name>GetCurrentConnectionIDs</name><argumentList>
+   <argument><name>ConnectionIDs</name><direction>out</direction><relatedStateVariable>CurrentConnectionIDs</relatedStateVariable></argument>
+  </argumentList></action>
+  <action><name>GetCurrentConnectionInfo</name><argumentList>
+   <argument><name>ConnectionID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
+   <argument><name>RcsID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_RcsID</relatedStateVariable></argument>
+   <argument><name>AVTransportID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_AVTransportID</relatedStateVariable></argument>
+   <argument><name>ProtocolInfo</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ProtocolInfo</relatedStateVariable></argument>
+   <argument><name>PeerConnectionManager</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionManager</relatedStateVariable></argument>
+   <argument><name>PeerConnectionID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
+   <argument><name>Direction</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Direction</relatedStateVariable></argument>
+   <argument><name>Status</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionStatus</relatedStateVariable></argument>
+  </argumentList></action>
+ </actionList>
+ <serviceStateTable>
+  <stateVariable sendEvents="no"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>CurrentConnectionIDs</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionID</name><dataType>i4</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_RcsID</name><dataType>i4</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_AVTransportID</name><dataType>i4</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_ProtocolInfo</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionManager</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_Direction</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionStatus</name><dataType>string</dataType></stateVariable>
+ </serviceStateTable>
+</scpd>"""
+    }
+}
