@@ -178,9 +178,9 @@ jobs:
           VERSION_NAME: ${{ needs.check-release.outputs.version_name }}
         run: |
           gh release create "v$VERSION_NAME" \\
-            app/build/outputs/apk/PureCast.apk \\
-            app/build/outputs/apk/PureCast.apk.sha256 \\
-            app/build/outputs/apk/PureCast-update.json \\
-            --repo "$GITHUB_REPOSITORY" \\
-            --title "PureCast $VERSION_NAME" \\
+            app/build/outputs/apk/PureCast.apk \
+            app/build/outputs/apk/PureCast.apk.sha256 \
+            app/build/outputs/apk/PureCast-update.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "PureCast $VERSION_NAME" \
             --generate-notes
