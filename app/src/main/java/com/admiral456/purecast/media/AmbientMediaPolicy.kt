@@ -41,8 +41,7 @@ object AmbientVideoCompletionPolicy {
 
     fun hasObservedPlayback(
         transportState: String?,
-        positionSeconds: Long?,
-        durationSeconds: Long?
+        positionSeconds: Long?
     ): Boolean =
         transportState?.trim()?.uppercase() in setOf("PLAYING", "PAUSED_PLAYBACK") ||
             (positionSeconds ?: 0L) > 0L
