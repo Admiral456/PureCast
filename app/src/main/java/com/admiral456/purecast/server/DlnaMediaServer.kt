@@ -270,7 +270,12 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         val body = ByteArray(contentLength.toInt())
         if (body.isNotEmpty()) DataInputStream(input).readFully(body)
         val target = requestLine[1]
-        val path = target.substringBefore('?').substringBefore('#')
+        val targetUri = runCatching { URI(target) }.getOrNull()
+        val path = if (targetUri?.isAbsolute == true) {
+            targetUri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+        } else {
+            target.substringBefore('?').substringBefore('#')
+        }
         return HttpRequest(requestLine[0].uppercase(), path, headers, body)
     }
 
