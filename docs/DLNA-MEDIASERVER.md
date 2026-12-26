@@ -13,9 +13,10 @@ This complements rather than replaces:
 
 - SSDP multicast at 239.255.255.250:1900: NOTIFY alive/byebye and M-SEARCH replies for rootdevice, UDN, MediaServer:1, ContentDirectory:1 and ConnectionManager:1.
 - UPnP device description at /dlna/device.xml.
-- ContentDirectory SCPD and Browse/GetSystemUpdateID/GetSearchCapabilities/GetSortCapabilities.
-- ConnectionManager SCPD and GetProtocolInfo/GetCurrentConnectionIDs/GetCurrentConnectionInfo.
+- ContentDirectory SCPD and Browse/GetSystemUpdateID/GetSearchCapabilities/GetSortCapabilities, including initial GENA event notifications for local UPnP subscriptions.
+- ConnectionManager SCPD and GetProtocolInfo/GetCurrentConnectionIDs/GetCurrentConnectionInfo; a default connection ID of 0 is reported because PrepareForConnection is not implemented.
 - Browse tree: root -> Fotografie and Videa -> media items.
+- UPnP GENA initial NOTIFY events for ContentDirectory and ConnectionManager subscriptions, with local-only callback validation, subscription renewal and sequence numbers.
 - Original HTTP GET/HEAD resources with Accept-Ranges and single byte ranges; no transcoding.
 - The active library snapshot contains up to 150 playable files already loaded into PureCast.
 
@@ -29,4 +30,4 @@ No cloud service is used. The HTTP resource URLs contain a random per-session to
 
 ## Verification
 
-Pure unit tests cover DIDL-Lite catalog generation, metadata escaping, paging, resource URLs, protocolInfo MIME advertisement, and SSDP target matching. Android CI should compile the app, run unit tests, and package the APK. A successful CI run only verifies the implementation and packaging; physical LG / other TV discovery, folder browsing and real media decoding must still be verified on hardware.
+Pure unit tests cover DIDL-Lite catalog generation, metadata escaping, paging, resource URLs, protocolInfo MIME advertisement, SSDP target matching, GENA callback validation/initial event payloads and ConnectionManager state values. Android CI should compile the app, run unit tests, and package the APK. A successful CI run only verifies the implementation and packaging; physical LG / other TV discovery, folder browsing and real media decoding must still be verified on hardware.

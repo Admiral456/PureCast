@@ -5,6 +5,7 @@ import android.content.res.AssetFileDescriptor
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.admiral456.purecast.BuildConfig
 import com.admiral456.purecast.media.MediaFile
 import com.admiral456.purecast.network.WifiNetworkResolver
 import java.io.BufferedOutputStream
@@ -19,6 +20,7 @@ import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.ServerSocket
+import java.net.URI
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -44,7 +46,13 @@ class DlnaMediaServer(private val context: Context) : Closeable {
     private val stateLock = Any()
     private val mediaById = ConcurrentHashMap<String, MediaFile>()
     private val clientSockets = ConcurrentHashMap.newKeySet<Socket>()
-    private val subscriptions = ConcurrentHashMap<String, Long>()
+    private data class EventSubscription(
+        val callbackUri: URI,
+        val serviceType: String,
+        @Volatile var expiresAtMillis: Long,
+        @Volatile var nextSequence: Long = 0L
+    )
+    private val subscriptions = ConcurrentHashMap<String, EventSubscription>()
     @Volatile private var httpServer: ServerSocket? = null
     @Volatile private var httpAcceptThread: Thread? = null
     @Volatile private var httpExecutor: ExecutorService? = null
@@ -220,9 +228,9 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 request.path == CONNECTION_MANAGER_CONTROL_PATH && request.method == "POST" ->
                     handleSoapRequest(socket, request, DlnaSsdpProtocol.CONNECTION_MANAGER)
                 request.path == CONTENT_DIRECTORY_EVENT_PATH && request.method in setOf("SUBSCRIBE", "UNSUBSCRIBE") ->
-                    handleEventSubscription(socket, request)
+                    handleEventSubscription(socket, request, DlnaSsdpProtocol.CONTENT_DIRECTORY)
                 request.path == CONNECTION_MANAGER_EVENT_PATH && request.method in setOf("SUBSCRIBE", "UNSUBSCRIBE") ->
-                    handleEventSubscription(socket, request)
+                    handleEventSubscription(socket, request, DlnaSsdpProtocol.CONNECTION_MANAGER)
                 request.path.startsWith(MEDIA_PATH_PREFIX) && request.method in GET_METHODS ->
                     handleMediaRequest(socket, request)
                 else -> writeResponse(socket, 404, "Not Found", "Požadovaný DLNA prostředek nebyl nalezen.")
@@ -263,7 +271,12 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         val body = ByteArray(contentLength.toInt())
         if (body.isNotEmpty()) DataInputStream(input).readFully(body)
         val target = requestLine[1]
-        val path = target.substringBefore('?').substringBefore('#')
+        val targetUri = runCatching { URI(target) }.getOrNull()
+        val path = if (targetUri?.isAbsolute == true) {
+            targetUri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+        } else {
+            target.substringBefore('?').substringBefore('#')
+        }
         return HttpRequest(requestLine[0].uppercase(), path, headers, body)
     }
 
@@ -316,16 +329,23 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 DlnaSsdpProtocol.CONNECTION_MANAGER -> when (actionName) {
                     "GetProtocolInfo" ->
                         listOf("Source" to DlnaMediaCatalog.protocolInfo(catalogEntries()), "Sink" to "")
-                    "GetCurrentConnectionIDs" -> listOf("ConnectionIDs" to "")
-                    "GetCurrentConnectionInfo" -> listOf(
-                        "RcsID" to "-1",
-                        "AVTransportID" to "-1",
-                        "ProtocolInfo" to "http-get:*:*:*",
-                        "PeerConnectionManager" to "",
-                        "PeerConnectionID" to "-1",
-                        "Direction" to "Output",
-                        "Status" to "OK"
-                    )
+                    "GetCurrentConnectionIDs" -> listOf("ConnectionIDs" to "0")
+                    "GetCurrentConnectionInfo" -> {
+                        val connectionId = args["ConnectionID"]?.toIntOrNull()
+                            ?: throw UpnpActionException(402, "Invalid Args")
+                        if (connectionId != 0) {
+                            throw UpnpActionException(706, "Invalid Connection Reference")
+                        }
+                        listOf(
+                            "RcsID" to "-1",
+                            "AVTransportID" to "-1",
+                            "ProtocolInfo" to "",
+                            "PeerConnectionManager" to "",
+                            "PeerConnectionID" to "-1",
+                            "Direction" to "Output",
+                            "Status" to "OK"
+                        )
+                    }
                     else -> throw UpnpActionException(401, "Invalid Action")
                 }
                 else -> throw UpnpActionException(401, "Invalid Action")
@@ -400,25 +420,40 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         writeResponse(socket, 500, "Internal Server Error", body, SOAP_CONTENT_TYPE)
     }
 
-    private fun handleEventSubscription(socket: Socket, request: HttpRequest) {
+    private fun handleEventSubscription(
+        socket: Socket,
+        request: HttpRequest,
+        serviceType: String
+    ) {
+        pruneSubscriptions()
         val sid = request.headers["sid"]
+
         if (request.method == "UNSUBSCRIBE") {
-            if (sid.isNullOrBlank() || subscriptions.remove(sid) == null) {
+            val existing = sid?.let(subscriptions::remove)
+            if (existing == null || existing.serviceType != serviceType) {
                 writeResponse(socket, 412, "Precondition Failed", "")
             } else {
                 writeResponse(socket, 200, "OK", "")
             }
             return
         }
+
+        val timeoutSeconds = DlnaEventing.timeoutSeconds(request.headers["timeout"])
         if (sid.isNullOrBlank()) {
-            val callback = request.headers["callback"]
+            val callback = DlnaEventing.parseCallback(request.headers["callback"].orEmpty())
             val nt = request.headers["nt"]
-            if (callback.isNullOrBlank() || !nt.equals("upnp:event", ignoreCase = true)) {
+            if (callback == null || !nt.equals("upnp:event", ignoreCase = true)) {
                 writeResponse(socket, 412, "Precondition Failed", "")
                 return
             }
+
             val subscriptionId = "uuid:${UUID.randomUUID()}"
-            subscriptions[subscriptionId] = System.currentTimeMillis() + SUBSCRIPTION_LIFETIME_MS
+            val subscription = EventSubscription(
+                callbackUri = callback,
+                serviceType = serviceType,
+                expiresAtMillis = System.currentTimeMillis() + timeoutSeconds * 1_000L
+            )
+            subscriptions[subscriptionId] = subscription
             writeResponse(
                 socket,
                 200,
@@ -426,22 +461,72 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 "",
                 extraHeaders = listOf(
                     "SID: $subscriptionId",
-                    "TIMEOUT: Second-1800"
+                    "TIMEOUT: Second-$timeoutSeconds"
                 )
             )
-        } else if (subscriptions.containsKey(sid)) {
-            subscriptions[sid] = System.currentTimeMillis() + SUBSCRIPTION_LIFETIME_MS
-            writeResponse(
-                socket,
-                200,
-                "OK",
-                "",
-                extraHeaders = listOf("SID: $sid", "TIMEOUT: Second-1800")
-            )
-        } else {
-            writeResponse(socket, 412, "Precondition Failed", "")
+
+            // GENA requires an initial event after a new subscription is accepted.
+            // Send it only after the SUBSCRIBE response has been flushed to the TV.
+            sendInitialEvent(subscriptionId, subscription)
+            return
         }
-        pruneSubscriptions()
+
+        val existing = subscriptions[sid]
+        if (existing == null || existing.serviceType != serviceType) {
+            writeResponse(socket, 412, "Precondition Failed", "")
+            return
+        }
+
+        existing.expiresAtMillis = System.currentTimeMillis() + timeoutSeconds * 1_000L
+        writeResponse(
+            socket,
+            200,
+            "OK",
+            "",
+            extraHeaders = listOf("SID: $sid", "TIMEOUT: Second-$timeoutSeconds")
+        )
+    }
+
+    private fun sendInitialEvent(sid: String, subscription: EventSubscription) {
+        val callback = subscription.callbackUri
+        val body = DlnaEventing.initialEventBody(
+            serviceType = subscription.serviceType,
+            sourceProtocolInfo = DlnaMediaCatalog.protocolInfo(catalogEntries())
+        ).toByteArray(Charsets.UTF_8)
+        val sequence = synchronized(subscription) {
+            val current = subscription.nextSequence
+            subscription.nextSequence =
+                if (current >= GENA_MAX_SEQUENCE) 1L else current + 1L
+            current
+        }
+        val port = if (callback.port >= 0) callback.port else 80
+        val host = callback.host?.removePrefix("[")?.removeSuffix("]") ?: return
+        val hostAndPort = callback.rawAuthority ?: host
+        val target = callback.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+        val requestTarget = target + callback.rawQuery?.let { "?$it" }.orEmpty()
+
+        runCatching {
+            Socket().use { client ->
+                client.tcpNoDelay = true
+                client.connect(InetSocketAddress(host, port), GENA_CONNECT_TIMEOUT_MS)
+                client.soTimeout = GENA_READ_TIMEOUT_MS
+                val output = BufferedOutputStream(client.getOutputStream())
+                val headers = buildString {
+                    append("NOTIFY ").append(requestTarget).append(" HTTP/1.1\r\n")
+                    append("HOST: ").append(hostAndPort).append("\r\n")
+                    append("CONTENT-TYPE: text/xml; charset=\"utf-8\"\r\n")
+                    append("CONTENT-LENGTH: ").append(body.size).append("\r\n")
+                    append("NT: upnp:event\r\n")
+                    append("NTS: upnp:propchange\r\n")
+                    append("SID: ").append(sid).append("\r\n")
+                    append("SEQ: ").append(sequence).append("\r\n")
+                    append("CONNECTION: close\r\n\r\n")
+                }
+                output.write(headers.toByteArray(Charsets.US_ASCII))
+                output.write(body)
+                output.flush()
+            }
+        }
     }
 
     private fun handleMediaRequest(socket: Socket, request: HttpRequest) {
@@ -758,11 +843,11 @@ class DlnaMediaServer(private val context: Context) : Closeable {
     }
 
     private fun serverHeader(): String =
-        "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/0.41.0"
+        "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/${BuildConfig.VERSION_NAME}"
 
     private fun pruneSubscriptions() {
         val now = System.currentTimeMillis()
-        subscriptions.entries.removeIf { it.value <= now }
+        subscriptions.entries.removeIf { it.value.expiresAtMillis <= now }
     }
 
     private fun safeContentType(value: String): String {
@@ -796,7 +881,9 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         private const val SSDP_RECEIVE_TIMEOUT_MS = 1000
         private const val SSDP_ALIVE_INTERVAL_MS = 900_000L
         private const val MAX_SSDP_PACKET_BYTES = 8_192
-        private const val SUBSCRIPTION_LIFETIME_MS = 1_800_000L
+        private const val GENA_MAX_SEQUENCE = 4_294_967_295L
+        private const val GENA_CONNECT_TIMEOUT_MS = 1_500
+        private const val GENA_READ_TIMEOUT_MS = 1_500
         private const val SOAP_NAMESPACE = "http://schemas.xmlsoap.org/soap/envelope/"
         private const val XML_CONTENT_TYPE = "text/xml; charset=\"utf-8\""
         private const val SOAP_CONTENT_TYPE = "text/xml; charset=\"utf-8\""
@@ -876,9 +963,9 @@ class DlnaMediaServer(private val context: Context) : Closeable {
   </argumentList></action>
  </actionList>
  <serviceStateTable>
-  <stateVariable sendEvents="no"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
-  <stateVariable sendEvents="no"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
-  <stateVariable sendEvents="no"><name>CurrentConnectionIDs</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="yes"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="yes"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="yes"><name>CurrentConnectionIDs</name><dataType>string</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionID</name><dataType>i4</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_RcsID</name><dataType>i4</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_AVTransportID</name><dataType>i4</dataType></stateVariable>
