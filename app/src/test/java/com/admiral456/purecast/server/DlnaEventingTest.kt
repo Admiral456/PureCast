@@ -45,11 +45,15 @@ class DlnaEventingTest {
     }
 
     @Test
-    fun connectionManagerInitialEventContainsNoUnadvertisedProperties() {
-        val body = DlnaEventing.initialEventBody(DlnaSsdpProtocol.CONNECTION_MANAGER)
+    fun connectionManagerInitialEventContainsAllEventedStateVariables() {
+        val body = DlnaEventing.initialEventBody(
+            DlnaSsdpProtocol.CONNECTION_MANAGER,
+            "http-get:*:image/jpeg:*"
+        )
 
-        assertTrue(body.contains("<e:propertyset"))
-        assertTrue(body.endsWith("</e:propertyset>"))
+        assertTrue(body.contains("<SourceProtocolInfo>http-get:*:image/jpeg:*</SourceProtocolInfo>"))
+        assertTrue(body.contains("<SinkProtocolInfo></SinkProtocolInfo>"))
+        assertTrue(body.contains("<CurrentConnectionIDs>0</CurrentConnectionIDs>"))
         assertTrue(!body.contains("SystemUpdateID"))
     }
 }
