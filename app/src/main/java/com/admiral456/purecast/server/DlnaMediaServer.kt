@@ -329,16 +329,23 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 DlnaSsdpProtocol.CONNECTION_MANAGER -> when (actionName) {
                     "GetProtocolInfo" ->
                         listOf("Source" to DlnaMediaCatalog.protocolInfo(catalogEntries()), "Sink" to "")
-                    "GetCurrentConnectionIDs" -> listOf("ConnectionIDs" to "")
-                    "GetCurrentConnectionInfo" -> listOf(
-                        "RcsID" to "-1",
-                        "AVTransportID" to "-1",
-                        "ProtocolInfo" to "http-get:*:*:*",
-                        "PeerConnectionManager" to "",
-                        "PeerConnectionID" to "-1",
-                        "Direction" to "Output",
-                        "Status" to "OK"
-                    )
+                    "GetCurrentConnectionIDs" -> listOf("ConnectionIDs" to "0")
+                    "GetCurrentConnectionInfo" -> {
+                        val connectionId = args["ConnectionID"]?.toIntOrNull()
+                            ?: throw UpnpActionException(402, "Invalid Args")
+                        if (connectionId != 0) {
+                            throw UpnpActionException(706, "Invalid Connection Reference")
+                        }
+                        listOf(
+                            "RcsID" to "-1",
+                            "AVTransportID" to "-1",
+                            "ProtocolInfo" to "",
+                            "PeerConnectionManager" to "",
+                            "PeerConnectionID" to "-1",
+                            "Direction" to "Output",
+                            "Status" to "OK"
+                        )
+                    }
                     else -> throw UpnpActionException(401, "Invalid Action")
                 }
                 else -> throw UpnpActionException(401, "Invalid Action")
@@ -482,8 +489,10 @@ class DlnaMediaServer(private val context: Context) : Closeable {
 
     private fun sendInitialEvent(sid: String, subscription: EventSubscription) {
         val callback = subscription.callbackUri
-        val body = DlnaEventing.initialEventBody(subscription.serviceType)
-            .toByteArray(Charsets.UTF_8)
+        val body = DlnaEventing.initialEventBody(
+            serviceType = subscription.serviceType,
+            sourceProtocolInfo = DlnaMediaCatalog.protocolInfo(catalogEntries())
+        ).toByteArray(Charsets.UTF_8)
         val sequence = synchronized(subscription) {
             val current = subscription.nextSequence
             subscription.nextSequence =
@@ -954,9 +963,9 @@ class DlnaMediaServer(private val context: Context) : Closeable {
   </argumentList></action>
  </actionList>
  <serviceStateTable>
-  <stateVariable sendEvents="no"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
-  <stateVariable sendEvents="no"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
-  <stateVariable sendEvents="no"><name>CurrentConnectionIDs</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="yes"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="yes"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="yes"><name>CurrentConnectionIDs</name><dataType>string</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionID</name><dataType>i4</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_RcsID</name><dataType>i4</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_AVTransportID</name><dataType>i4</dataType></stateVariable>
