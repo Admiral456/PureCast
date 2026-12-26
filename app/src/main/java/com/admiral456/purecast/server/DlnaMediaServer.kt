@@ -5,6 +5,7 @@ import android.content.res.AssetFileDescriptor
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.admiral456.purecast.BuildConfig
 import com.admiral456.purecast.media.MediaFile
 import com.admiral456.purecast.network.WifiNetworkResolver
 import java.io.BufferedOutputStream
@@ -833,7 +834,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
     }
 
     private fun serverHeader(): String =
-        "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/0.41.0"
+        "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/${BuildConfig.VERSION_NAME}"
 
     private fun pruneSubscriptions() {
         val now = System.currentTimeMillis()
