@@ -485,9 +485,8 @@ class DlnaMediaServer(private val context: Context) : Closeable {
             current
         }
         val port = if (callback.port >= 0) callback.port else 80
-        val host = callback.host ?: return
-        val hostHeader = if (host.contains(':')) "[$host]" else host
-        val hostAndPort = if (port == 80) hostHeader else "$hostHeader:$port"
+        val host = callback.host?.removePrefix("[")?.removeSuffix("]") ?: return
+        val hostAndPort = callback.rawAuthority ?: host
         val target = callback.rawPath?.takeIf { it.isNotBlank() } ?: "/"
         val requestTarget = target + callback.rawQuery?.let { "?$it" }.orEmpty()
 
@@ -867,7 +866,6 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         private const val SSDP_RECEIVE_TIMEOUT_MS = 1000
         private const val SSDP_ALIVE_INTERVAL_MS = 900_000L
         private const val MAX_SSDP_PACKET_BYTES = 8_192
-        private const val SUBSCRIPTION_LIFETIME_MS = 1_800_000L
         private const val GENA_MAX_SEQUENCE = 4_294_967_295L
         private const val GENA_CONNECT_TIMEOUT_MS = 1_500
         private const val GENA_READ_TIMEOUT_MS = 1_500
