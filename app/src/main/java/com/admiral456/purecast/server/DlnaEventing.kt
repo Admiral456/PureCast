@@ -42,11 +42,18 @@ internal object DlnaEventing {
             ?: DEFAULT_TIMEOUT_SECONDS
     }
 
-    fun initialEventBody(serviceType: String): String {
-        val properties = if (serviceType == DlnaSsdpProtocol.CONTENT_DIRECTORY) {
-            "<e:property><SystemUpdateID>1</SystemUpdateID></e:property>"
-        } else {
-            ""
+    fun initialEventBody(
+        serviceType: String,
+        sourceProtocolInfo: String = ""
+    ): String {
+        val properties = when (serviceType) {
+            DlnaSsdpProtocol.CONTENT_DIRECTORY ->
+                "<e:property><SystemUpdateID>1</SystemUpdateID></e:property>"
+            DlnaSsdpProtocol.CONNECTION_MANAGER ->
+                "<e:property><SourceProtocolInfo>${DlnaMediaCatalog.xmlEscape(sourceProtocolInfo)}</SourceProtocolInfo></e:property>" +
+                    "<e:property><SinkProtocolInfo></SinkProtocolInfo></e:property>" +
+                    "<e:property><CurrentConnectionIDs>0</CurrentConnectionIDs></e:property>"
+            else -> ""
         }
         return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
             "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\">" +
