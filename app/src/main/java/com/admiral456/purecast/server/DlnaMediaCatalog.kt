@@ -11,7 +11,10 @@ internal data class DlnaCatalogEntry(
     val sizeBytes: Long?,
     val dateModifiedMillis: Long?,
     val isImage: Boolean,
-    val resourceUrl: String
+    val resourceUrl: String,
+    val durationMillis: Long? = null,
+    val width: Int? = null,
+    val height: Int? = null
 )
 
 internal data class DlnaBrowsePage(
@@ -115,6 +118,16 @@ internal object DlnaMediaCatalog {
         val mime = safeMimeType(entry.mimeType)
         val itemClass = if (entry.isImage) "object.item.imageItem.photo" else "object.item.videoItem"
         val size = entry.sizeBytes?.takeIf { it >= 0L }?.let { " size=\"$it\"" }.orEmpty()
+        val duration = entry.durationMillis
+            ?.takeIf { it > 0L }
+            ?.let(::formatDuration)
+            ?.let { " duration=\"$it\"" }
+            .orEmpty()
+        val resolution = if ((entry.width ?: 0) > 0 && (entry.height ?: 0) > 0) {
+            " resolution=\"${entry.width}x${entry.height}\""
+        } else {
+            ""
+        }
         val date = entry.dateModifiedMillis?.takeIf { it > 0L }?.let {
             "<dc:date>${DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(it))}</dc:date>"
         }.orEmpty()
@@ -122,9 +135,18 @@ internal object DlnaMediaCatalog {
             "<dc:title>${xmlEscape(entry.title)}</dc:title>" +
             date +
             "<upnp:class>$itemClass</upnp:class>" +
-            "<res protocolInfo=\"http-get:*:$mime:$DLNA_FEATURES\"$size>" +
+            "<res protocolInfo=\"http-get:*:$mime:$DLNA_FEATURES\"$size$duration$resolution>" +
             "${xmlEscape(entry.resourceUrl)}</res>" +
             "</item>"
+    }
+
+    private fun formatDuration(durationMillis: Long): String {
+        val totalSeconds = durationMillis / 1_000L
+        val hours = totalSeconds / 3_600L
+        val minutes = (totalSeconds % 3_600L) / 60L
+        val seconds = totalSeconds % 60L
+        val millis = durationMillis % 1_000L
+        return "$hours:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}.${millis.toString().padStart(3, '0')}"
     }
 
     private fun wrap(objects: String): String =

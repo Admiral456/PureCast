@@ -12,7 +12,10 @@ data class MediaFile(
     val mimeType: String,
     val sizeBytes: Long?,
     val dateModifiedMillis: Long? = null,
-    val albumName: String? = null
+    val albumName: String? = null,
+    val durationMillis: Long? = null,
+    val width: Int? = null,
+    val height: Int? = null
 ) {
     val isImage: Boolean get() = ImageFormatCatalog.isImageMimeType(mimeType)
     val isVideo: Boolean get() = mimeType.substringBefore(';').trim().startsWith("video/", ignoreCase = true)
@@ -55,35 +58,57 @@ data class MediaFile(
 
             var dateModifiedMillis: Long? = null
             var albumName: String? = null
-            val metadataProjection = arrayOf(
-                MediaStore.MediaColumns.DATE_MODIFIED,
-                MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME
+            var durationMillis: Long? = null
+            var width: Int? = null
+            var height: Int? = null
+
+            // MediaStore providers differ: video/document URIs may reject image-only
+            // columns. Try the richest projection first, then progressively fall back.
+            val metadataProjections = listOf(
+                arrayOf(
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME,
+                    MediaStore.MediaColumns.WIDTH,
+                    MediaStore.MediaColumns.HEIGHT,
+                    MediaStore.Video.VideoColumns.DURATION
+                ),
+                arrayOf(
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.MediaColumns.WIDTH,
+                    MediaStore.MediaColumns.HEIGHT,
+                    MediaStore.Video.VideoColumns.DURATION
+                ),
+                arrayOf(
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME
+                ),
+                arrayOf(MediaStore.MediaColumns.DATE_MODIFIED)
             )
-            val metadataCursor = runCatching {
-                resolver.query(uri, metadataProjection, null, null, null)
-            }.getOrNull() ?: runCatching {
-                resolver.query(
-                    uri,
-                    arrayOf(MediaStore.MediaColumns.DATE_MODIFIED),
-                    null,
-                    null,
-                    null
-                )
-            }.getOrNull()
+            val metadataCursor = metadataProjections.firstNotNullOfOrNull { projection ->
+                runCatching { resolver.query(uri, projection, null, null, null) }.getOrNull()
+            }
             runCatching {
                 metadataCursor?.use { cursor ->
                     if (cursor.moveToFirst()) {
-                        val modifiedIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
-                        if (modifiedIndex >= 0 && !cursor.isNull(modifiedIndex)) {
-                            val modifiedSeconds = cursor.getLong(modifiedIndex)
-                            if (modifiedSeconds > 0) {
-                                dateModifiedMillis = modifiedSeconds * 1_000L
-                            }
+                        fun longValue(column: String): Long? {
+                            val index = cursor.getColumnIndex(column)
+                            return if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else null
+                        }
+
+                        val modifiedSeconds = longValue(MediaStore.MediaColumns.DATE_MODIFIED)
+                        if (modifiedSeconds != null && modifiedSeconds > 0L) {
+                            dateModifiedMillis = modifiedSeconds * 1_000L
                         }
                         val albumIndex = cursor.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
                         if (albumIndex >= 0 && !cursor.isNull(albumIndex)) {
                             albumName = cursor.getString(albumIndex)?.trim()?.takeIf { it.isNotEmpty() }
                         }
+                        durationMillis = longValue(MediaStore.Video.VideoColumns.DURATION)
+                            ?.takeIf { it > 0L }
+                        width = longValue(MediaStore.MediaColumns.WIDTH)
+                            ?.takeIf { it > 0L && it <= Int.MAX_VALUE }?.toInt()
+                        height = longValue(MediaStore.MediaColumns.HEIGHT)
+                            ?.takeIf { it > 0L && it <= Int.MAX_VALUE }?.toInt()
                     }
                 }
             }
@@ -102,7 +127,17 @@ data class MediaFile(
                     providerMime
                 else -> providerMime
             }
-            return MediaFile(uri, name, mimeType, size, dateModifiedMillis, albumName)
+            return MediaFile(
+                uri = uri,
+                displayName = name,
+                mimeType = mimeType,
+                sizeBytes = size,
+                dateModifiedMillis = dateModifiedMillis,
+                albumName = albumName,
+                durationMillis = durationMillis,
+                width = width,
+                height = height
+            )
         }
     }
 }

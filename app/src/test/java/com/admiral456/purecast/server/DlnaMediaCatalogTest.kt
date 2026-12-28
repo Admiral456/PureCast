@@ -26,7 +26,10 @@ class DlnaMediaCatalogTest {
             sizeBytes = 8_192L,
             dateModifiedMillis = null,
             isImage = false,
-            resourceUrl = "http://192.168.0.2:4567/dlna/media/key/video_1"
+            resourceUrl = "http://192.168.0.2:4567/dlna/media/key/video_1",
+            durationMillis = 123_456L,
+            width = 848,
+            height = 478
         )
     )
 
@@ -61,6 +64,18 @@ class DlnaMediaCatalogTest {
         val metadata = DlnaMediaCatalog.browse(entries, "video_1", "BrowseMetadata", 0, 0, "")
         assertNotNull(metadata)
         assertTrue(metadata!!.didlXml.contains("object.item.videoItem"))
+    }
+
+    @Test
+    fun videoResourceIncludesOriginalDurationAndResolutionMetadata() {
+        val page = DlnaMediaCatalog.browse(entries, "videos", "BrowseDirectChildren", 0, 0, "")!!
+
+        assertEquals(1, page.numberReturned)
+        assertTrue(page.didlXml.contains("duration=\"0:02:03.456\""))
+        assertTrue(page.didlXml.contains("resolution=\"848x478\""))
+        assertTrue(page.didlXml.contains("size=\"8192\""))
+        assertTrue(page.didlXml.contains("object.item.videoItem"))
+        assertTrue(page.didlXml.contains("http-get:*:video/mp4:"))
     }
 
     @Test
