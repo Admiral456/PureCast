@@ -367,8 +367,11 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                     else -> throw UpnpActionException(401, "Invalid Action")
                 }
                 DlnaSsdpProtocol.CONNECTION_MANAGER -> when (actionName) {
-                    "GetProtocolInfo" ->
-                        listOf("Source" to DlnaMediaCatalog.protocolInfo(catalogEntries()), "Sink" to "")
+                    "GetProtocolInfo" -> {
+                        val source = DlnaMediaCatalog.protocolInfo(catalogEntries())
+                        recordDiagnostic("ConnectionManager SourceProtocolInfo: $source")
+                        listOf("Source" to source, "Sink" to "")
+                    }
                     "GetCurrentConnectionIDs" -> listOf("ConnectionIDs" to "0")
                     "GetCurrentConnectionInfo" -> {
                         val connectionId = args["ConnectionID"]?.toIntOrNull()
@@ -391,9 +394,24 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 else -> throw UpnpActionException(401, "Invalid Action")
             }
             if (actionName == "Browse") {
+                val objectId = args["ObjectID"] ?: "?"
                 recordDiagnostic(
-                    "Browse ${args["ObjectID"] ?: "?"}: ${responseFields.getOrNull(1)?.second ?: "?"}/${responseFields.getOrNull(2)?.second ?: "?"} položek"
+                    "Browse $objectId: ${responseFields.getOrNull(1)?.second ?: "?"}/${responseFields.getOrNull(2)?.second ?: "?"} položek"
                 )
+                if (serviceType == DlnaSsdpProtocol.CONTENT_DIRECTORY && objectId == "videos") {
+                    catalogEntries().filterNot { it.isImage }.forEach { entry ->
+                        val resolution = if ((entry.width ?: 0) > 0 && (entry.height ?: 0) > 0) {
+                            "${entry.width}x${entry.height}"
+                        } else {
+                            "neuvedeno"
+                        }
+                        recordDiagnostic(
+                            "Video položka TV: ${entry.title.take(70)}; MIME=${entry.mimeType}; " +
+                                "velikost=${entry.sizeBytes ?: "?"} B; rozlišení=$resolution; " +
+                                "délka=${entry.durationMillis?.let { "${it} ms" } ?: "neuvedena"}; URL=HTTP lokální"
+                        )
+                    }
+                }
             }
             writeResponse(
                 socket,
@@ -687,7 +705,10 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 sizeBytes = media.sizeBytes,
                 dateModifiedMillis = media.dateModifiedMillis,
                 isImage = media.isImage,
-                resourceUrl = "$base$MEDIA_PATH_PREFIX/$token/$id"
+                resourceUrl = "$base$MEDIA_PATH_PREFIX/$token/$id",
+                durationMillis = media.durationMillis,
+                width = media.width,
+                height = media.height
             )
             if (media.isImage) photos += entry else videos += entry
         }
