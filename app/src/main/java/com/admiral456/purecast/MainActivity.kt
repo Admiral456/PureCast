@@ -98,6 +98,7 @@ import com.admiral456.purecast.dlna.UpnpTime
 import com.admiral456.purecast.webos.WebOsController
 import com.admiral456.purecast.webos.WebOsTv
 import com.admiral456.purecast.media.MediaFile
+import com.admiral456.purecast.media.TvCompatibleVideoCopy
 import com.admiral456.purecast.media.MediaInspector
 import com.admiral456.purecast.media.AmbientPresentationPlan
 import com.admiral456.purecast.media.MediaImportPolicy
@@ -249,6 +250,8 @@ private fun PureCastScreen(
     var savedTvs by remember { mutableStateOf(savedTvStore.load()) }
     var selectedDeviceId by remember { mutableStateOf<String?>(null) }
     val selectedFiles = remember { mutableStateListOf<MediaFile>() }
+    var tvCopySourceUri by remember { mutableStateOf<Uri?>(null) }
+    var tvCopyProgress by remember { mutableStateOf(0) }
     val playbackQueue = remember { mutableStateListOf<MediaFile>() }
     var queueCurrentIndex by remember { mutableStateOf(-1) }
     var groupServer by remember { mutableStateOf<GroupQueueServer?>(null) }
@@ -2224,11 +2227,42 @@ private fun PureCastScreen(
                                         sizeLabel = formatSize(file.sizeBytes),
                                         isBusy = busyLabel == file.displayName,
                                         isQueued = isQueued,
-                                        canPlayDlna = directPlaybackDevice != null && busyLabel == null && file.isPlayableMedia,
-                                        canPlayBrowser = directPlaybackDevice == null && busyLabel == null && file.isPlayableMedia,
-                                        canAddToQueue = file.isPlayableMedia && !isQueued,
+                                        canPlayDlna = directPlaybackDevice != null && busyLabel == null && tvCopySourceUri == null && file.isPlayableMedia,
+                                        canPlayBrowser = directPlaybackDevice == null && busyLabel == null && tvCopySourceUri == null && file.isPlayableMedia,
+                                        canAddToQueue = file.isPlayableMedia && !isQueued && tvCopySourceUri == null,
                                         hasSharedQueue = sharedCredentials != null,
-                                        canAddToSharedQueue = sharedCredentials != null && !sharedBusy && file.isPlayableMedia,
+                                        canAddToSharedQueue = sharedCredentials != null && !sharedBusy && tvCopySourceUri == null && file.isPlayableMedia,
+                                        canCreateTvCopy = file.isVideo && tvCopySourceUri == null && busyLabel == null,
+                                        isCreatingTvCopy = tvCopySourceUri == file.uri,
+                                        tvCopyProgress = if (tvCopySourceUri == file.uri) tvCopyProgress else 0,
+                                        onCreateTvCopy = {
+                                            if (tvCopySourceUri == null && file.isVideo) {
+                                                tvCopySourceUri = file.uri
+                                                tvCopyProgress = 0
+                                                isError = false
+                                                status = "Připravuji kompatibilní kopii pro LG TV…"
+                                                scope.launch {
+                                                    try {
+                                                        val compatibleCopy = TvCompatibleVideoCopy.create(appContext, file) { progress ->
+                                                            tvCopyProgress = progress
+                                                        }
+                                                        if (selectedFiles.none { it.uri == compatibleCopy.uri }) {
+                                                            selectedFiles.add(compatibleCopy)
+                                                        }
+                                                        isError = false
+                                                        status = "Kompatibilní kopie uložena: ${compatibleCopy.displayName}. Originální video zůstalo beze změny."
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (error: Exception) {
+                                                        isError = true
+                                                        status = error.message ?: "Kompatibilní kopii videa se nepodařilo vytvořit."
+                                                    } finally {
+                                                        tvCopySourceUri = null
+                                                        tvCopyProgress = 0
+                                                    }
+                                                }
+                                            }
+                                        },
                                         onRemove = {
                                             selectedFiles.remove(file)
                                             val queuedIndex = playbackQueue.indexOfFirst { it.uri == file.uri }
@@ -2820,9 +2854,9 @@ private fun PureCastScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f))
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Původní kvalita je priorita", fontWeight = FontWeight.SemiBold)
+                    Text("Originál zůstává nedotčený", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "PureCast neposílá soubory přes cloud a nepřevádí je. Televizor ale musí sám podporovat daný formát, kodek, rozlišení, FPS a HDR. Když ho nepodporuje, aplikace kvalitu potichu nesníží.",
+                        "PureCast posílá originály bez automatické komprese. Když televizor nezvládne kodek nebo FPS, můžeš u videa ručně vytvořit samostatnou kompatibilní kopii pro TV. Původní soubor se nikdy nepřepisuje.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
