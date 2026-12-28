@@ -2854,9 +2854,9 @@ private fun PureCastScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f))
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Původní kvalita je priorita", fontWeight = FontWeight.SemiBold)
+                    Text("Originál zůstává nedotčený", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "PureCast neposílá soubory přes cloud a nepřevádí je. Televizor ale musí sám podporovat daný formát, kodek, rozlišení, FPS a HDR. Když ho nepodporuje, aplikace kvalitu potichu nesníží.",
+                        "PureCast posílá originály bez automatické komprese. Když televizor nezvládne kodek nebo FPS, můžeš u videa ručně vytvořit samostatnou kompatibilní kopii pro TV. Původní soubor se nikdy nepřepisuje.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
