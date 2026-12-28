@@ -42,3 +42,13 @@ Pure unit tests cover DIDL-Lite catalog generation, metadata escaping, paging, r
 - The app installs a process-wide uncaught-exception handler and writes the last Java/Kotlin crash stack to app-private storage before the default Android handler terminates the process.
 - The in-app `Zkopírovat diagnostiku DLNA` action appends that report to the DLNA request log. The report is stored locally and copied only when the user explicitly requests it.
 - Kernel kills / low-memory kills that do not produce a Java/Kotlin uncaught exception may not create a report; in that case Android bug report / Logcat is still required.
+
+
+## TV-compatible video copies
+
+- A video can be exported on the phone as a separate TV copy without changing the original source.
+- The 4K preset requests HEVC video, AAC audio, a maximum average frame rate around 60 fps, and a hardware-encoder target bitrate up to 35 Mb/s at 3840x2160.
+- Media3 Transformer uses Android MediaCodec hardware decoding/encoding. The export is written to a temporary file and then published in `Movies/PureCast` on Android 10+, or app-private storage on older Android versions.
+- The preset does not silently downscale if the device cannot encode the requested 4K output. Hardware/decoder limitations are shown as an export error instead.
+- The original file is never overwritten. The TV copy contains ordinary video/audio tracks; auxiliary camera metadata tracks are not copied as separate data tracks.
+- A 4K 51-second export at the 35 Mb/s target is expected to be roughly 225 MB, but the actual size depends on the hardware encoder and scene complexity.
