@@ -1673,6 +1673,23 @@ private fun PureCastScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp)
                         ) { Text("Zastavit sdílení knihovny") }
+                        OutlinedButton(
+                            onClick = {
+                                val report = dlnaMediaServer.diagnosticsText()
+                                appContext.getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("PureCast DLNA", report))
+                                status = "Diagnostika DLNA je zkopírovaná. Vlož ji sem do chatu."
+                                isError = false
+                            },
+                            enabled = busyLabel == null,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Zkopírovat diagnostiku DLNA") }
+                        Text(
+                            "Když TV znovu napíše, že je zařízení odpojeno, nech sdílení zapnuté a zkopíruj diagnostiku.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     } else {
                         Button(
                             onClick = {

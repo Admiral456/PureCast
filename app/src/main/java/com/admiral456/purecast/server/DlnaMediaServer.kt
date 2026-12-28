@@ -24,6 +24,7 @@ import java.net.URI
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
@@ -53,6 +54,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         @Volatile var nextSequence: Long = 0L
     )
     private val subscriptions = ConcurrentHashMap<String, EventSubscription>()
+    private val diagnosticEvents = ArrayDeque<String>()
     @Volatile private var httpServer: ServerSocket? = null
     @Volatile private var httpAcceptThread: Thread? = null
     @Volatile private var httpExecutor: ExecutorService? = null
@@ -69,6 +71,24 @@ class DlnaMediaServer(private val context: Context) : Closeable {
 
     val baseUrl: String?
         get() = httpBaseUrl
+
+    /** Recent LAN requests received from the TV, with media session tokens redacted. */
+    fun diagnosticsText(): String = synchronized(diagnosticEvents) {
+        diagnosticEvents.joinToString("\n").ifBlank {
+            "Zatím nebyl přijat žádný požadavek od televizoru."
+        }
+    }
+
+    private fun recordDiagnostic(message: String) {
+        val line = "${java.time.LocalTime.now().withNano(0)} $message"
+        synchronized(diagnosticEvents) {
+            while (diagnosticEvents.size >= MAX_DIAGNOSTIC_ENTRIES) {
+                diagnosticEvents.removeFirst()
+            }
+            diagnosticEvents.addLast(line)
+        }
+        android.util.Log.i(DIAGNOSTIC_TAG, message)
+    }
 
     @Throws(IllegalStateException::class)
     fun start(media: List<MediaFile>): String = synchronized(stateLock) {
@@ -112,6 +132,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
             }
             startSsdp(address)
             announceAlive()
+            recordDiagnostic("MediaServer spuštěn na $httpBaseUrl; ${playable.count { it.isImage }} fotografií, ${playable.count { !it.isImage }} videí.")
             httpBaseUrl!!
         } catch (error: Exception) {
             runCatching { server.close() }
@@ -209,12 +230,22 @@ class DlnaMediaServer(private val context: Context) : Closeable {
             val request = try {
                 readHttpRequest(socket)
             } catch (error: HttpRequestException) {
+                recordDiagnostic("HTTP chyba ${error.status} od ${socket.inetAddress?.hostAddress ?: "?"}: ${error.reason}")
                 writeResponse(socket, error.status, error.reason, error.reason)
                 return
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                recordDiagnostic("HTTP požadavek selhal od ${socket.inetAddress?.hostAddress ?: "?"}: ${error.message ?: error.javaClass.simpleName}")
                 writeResponse(socket, 400, "Bad Request", "Neplatný HTTP požadavek.")
                 return
             } ?: return
+
+            val remoteAddress = socket.inetAddress?.hostAddress ?: "?"
+            val safePath = if (request.path.startsWith(MEDIA_PATH_PREFIX)) {
+                "$MEDIA_PATH_PREFIX/[skryto]"
+            } else {
+                request.path
+            }
+            recordDiagnostic("HTTP ${request.method} $safePath od $remoteAddress")
 
             when {
                 request.path == DEVICE_DESCRIPTION_PATH && request.method in GET_METHODS ->
@@ -287,7 +318,8 @@ class DlnaMediaServer(private val context: Context) : Closeable {
     ) {
         val parsed = try {
             parseSoapAction(request.body)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            recordDiagnostic("SOAP tělo nelze zpracovat: ${error.message ?: error.javaClass.simpleName}")
             writeSoapFault(socket, 402, "Invalid Args")
             return
         }
@@ -302,6 +334,9 @@ class DlnaMediaServer(private val context: Context) : Closeable {
             return
         }
         val args = parsed.second
+        recordDiagnostic(
+            "SOAP $actionName (${if (serviceType == DlnaSsdpProtocol.CONTENT_DIRECTORY) "ContentDirectory" else "ConnectionManager"})"
+        )
         try {
             val responseFields = when (serviceType) {
                 DlnaSsdpProtocol.CONTENT_DIRECTORY -> when (actionName) {
@@ -350,6 +385,11 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 }
                 else -> throw UpnpActionException(401, "Invalid Action")
             }
+            if (actionName == "Browse") {
+                recordDiagnostic(
+                    "Browse ${args["ObjectID"] ?: "?"}: ${responseFields.getOrNull(1)?.second ?: "?"}/${responseFields.getOrNull(2)?.second ?: "?"} položek"
+                )
+            }
             writeResponse(
                 socket,
                 200,
@@ -359,8 +399,10 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 extraHeaders = listOf("EXT:")
             )
         } catch (error: UpnpActionException) {
+            recordDiagnostic("SOAP $actionName chyba ${error.code}: ${error.message}")
             writeSoapFault(socket, error.code, error.message)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            recordDiagnostic("SOAP $actionName selhal: ${error.message ?: error.javaClass.simpleName}")
             writeSoapFault(socket, 501, "Action Failed")
         }
     }
@@ -454,6 +496,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                 expiresAtMillis = System.currentTimeMillis() + timeoutSeconds * 1_000L
             )
             subscriptions[subscriptionId] = subscription
+            recordDiagnostic("Přijato GENA SUBSCRIBE pro ${if (serviceType == DlnaSsdpProtocol.CONTENT_DIRECTORY) "ContentDirectory" else "ConnectionManager"}.")
             writeResponse(
                 socket,
                 200,
@@ -552,6 +595,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
             return
         }
 
+        recordDiagnostic("TV požádala o ${if (media.isImage) "fotografii" else "video"}: ${media.displayName.take(80)}")
         descriptor.use { asset ->
             val totalLength = if (asset.length >= 0L) asset.length else media.sizeBytes ?: -1L
             val rangePlan = RangeRequestPolicy.resolve(request.headers["range"], totalLength)
@@ -640,10 +684,11 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         val udn = deviceUdn ?: error("MediaServer is not running")
         val address = localAddress?.hostAddress.orEmpty()
         return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
-            "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">" +
+            "<root xmlns=\"urn:schemas-upnp-org:device-1-0\" xmlns:dlna=\"urn:schemas-dlna-org:device-1-0\">" +
             "<specVersion><major>1</major><minor>0</minor></specVersion>" +
             "<URLBase>$base/</URLBase>" +
             "<device><deviceType>${DlnaSsdpProtocol.DEVICE_TYPE}</deviceType>" +
+            "<dlna:X_DLNADOC>DMS-1.50</dlna:X_DLNADOC><dlna:X_DLNACAP/>" +
             "<friendlyName>PureCast – telefon</friendlyName>" +
             "<manufacturer>PureCast</manufacturer><manufacturerURL>https://github.com/Admiral456/PureCast</manufacturerURL>" +
             "<modelDescription>Lokální knihovna fotografií a videí z telefonu</modelDescription>" +
@@ -843,7 +888,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
     }
 
     private fun serverHeader(): String =
-        "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/${BuildConfig.VERSION_NAME}"
+        "Android/${Build.VERSION.RELEASE} UPnP/1.0 DLNADOC/1.50 PureCast/${BuildConfig.VERSION_NAME}"
 
     private fun pruneSubscriptions() {
         val now = System.currentTimeMillis()
@@ -866,6 +911,8 @@ class DlnaMediaServer(private val context: Context) : Closeable {
 
     companion object {
         private const val MAX_MEDIA_ITEMS = 150
+        private const val MAX_DIAGNOSTIC_ENTRIES = 60
+        private const val DIAGNOSTIC_TAG = "PureCast-DLNA"
         private const val MAX_HEADER_BYTES = 16_384
         private const val MAX_SOAP_BODY_BYTES = 1_048_576
         private const val HTTP_READ_TIMEOUT_MS = 20_000
@@ -931,7 +978,13 @@ class DlnaMediaServer(private val context: Context) : Closeable {
   <stateVariable sendEvents="no"><name>SearchCapabilities</name><dataType>string</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>SortCapabilities</name><dataType>string</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_ObjectID</name><dataType>string</dataType></stateVariable>
-  <stateVariable sendEvents="no"><name>A_ARG_TYPE_BrowseFlag</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no">
+   <name>A_ARG_TYPE_BrowseFlag</name><dataType>string</dataType>
+   <allowedValueList>
+    <allowedValue>BrowseMetadata</allowedValue>
+    <allowedValue>BrowseDirectChildren</allowedValue>
+   </allowedValueList>
+  </stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_Filter</name><dataType>string</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_Index</name><dataType>ui4</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_Count</name><dataType>ui4</dataType></stateVariable>
