@@ -19,8 +19,10 @@ internal object MediaStreamTransfer {
         }
     }
 
-    fun copyExactly(input: InputStream, output: OutputStream, byteCount: Long) {
+    fun copyExactly(input: InputStream, output: OutputStream, byteCount: Long): Long {
+        require(byteCount >= 0L) { "Počet bajtů nesmí být záporný." }
         var remaining = byteCount
+        var copied = 0L
         val buffer = ByteArray(BUFFER_SIZE)
         while (remaining > 0L) {
             val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
@@ -30,11 +32,14 @@ internal object MediaStreamTransfer {
                 if (nextByte < 0) throw IOException("Zdrojový soubor skončil před koncem přenosu.")
                 output.write(nextByte)
                 remaining--
+                copied++
             } else {
                 output.write(buffer, 0, read)
                 remaining -= read
+                copied += read
             }
         }
+        return copied
     }
 
     private const val BUFFER_SIZE = 64 * 1024
