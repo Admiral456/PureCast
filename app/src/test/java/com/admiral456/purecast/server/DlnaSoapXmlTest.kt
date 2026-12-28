@@ -5,6 +5,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.xml.sax.SAXException
+import org.w3c.dom.Node
 
 class DlnaSoapXmlTest {
     @Test
@@ -34,7 +35,9 @@ class DlnaSoapXmlTest {
         assertEquals(1, bodies.length)
         val body = bodies.item(0)
         assertNotNull(body)
-        val browse = body.firstElementChild
+        val browse = (0 until body.childNodes.length)
+            .map { body.childNodes.item(it) }
+            .first { it.nodeType == Node.ELEMENT_NODE }
         assertNotNull(browse)
         assertEquals("Browse", browse.localName)
         assertEquals(
