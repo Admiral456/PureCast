@@ -33,7 +33,6 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 
 /**
@@ -411,15 +410,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
 
     private fun parseSoapAction(body: ByteArray): Pair<String, Map<String, String>> {
         require(body.isNotEmpty()) { "Empty SOAP body" }
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            isXIncludeAware = false
-            isExpandEntityReferences = false
-        }
-        val document = factory.newDocumentBuilder().parse(body.inputStream())
+        val document = DlnaSoapXml.parseDocument(body)
         val bodies = document.getElementsByTagNameNS(SOAP_NAMESPACE, "Body")
         val bodyElement = bodies.item(0) as? Element ?: error("SOAP Body missing")
         val actionElement = bodyElement.childElements().firstOrNull() ?: error("SOAP action missing")
