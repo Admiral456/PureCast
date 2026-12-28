@@ -318,7 +318,8 @@ class DlnaMediaServer(private val context: Context) : Closeable {
     ) {
         val parsed = try {
             parseSoapAction(request.body)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            recordDiagnostic("SOAP tělo nelze zpracovat: ${error.message ?: error.javaClass.simpleName}")
             writeSoapFault(socket, 402, "Invalid Args")
             return
         }
