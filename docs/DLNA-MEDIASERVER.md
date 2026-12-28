@@ -18,6 +18,8 @@ This complements rather than replaces:
 - Browse tree: root -> Fotografie and Videa -> media items.
 - UPnP GENA initial NOTIFY events for ContentDirectory and ConnectionManager subscriptions, with local-only callback validation, subscription renewal and sequence numbers.
 - Original HTTP GET/HEAD resources with Accept-Ranges and single byte ranges; no transcoding.
+- DIDL-Lite video resources include duration and resolution metadata when the Android media provider exposes it; the original resource byte stream remains unchanged.
+- The in-app diagnostic records the exact video MIME type, source byte size, dimensions and duration advertised to the TV.
 - Client disconnects and provider read errors are contained to the client worker; they are recorded in the in-app DLNA diagnostics instead of escaping the worker thread and crashing the app.
 - Diagnostics report source metadata size, AssetFileDescriptor length/offset, requested byte range and actual bytes delivered.
 - The active library snapshot contains up to 150 playable files already loaded into PureCast.
