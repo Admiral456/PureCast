@@ -47,12 +47,14 @@ internal object PureCastCrashReport {
                 }
             }
 
-            try {
-                previous?.uncaughtException(thread, error)
-            } catch (_: Throwable) {
-                Process.killProcess(Process.myPid())
-                exitProcess(10)
-            } ?: run {
+            if (previous != null) {
+                try {
+                    previous.uncaughtException(thread, error)
+                } catch (_: Throwable) {
+                    Process.killProcess(Process.myPid())
+                    exitProcess(10)
+                }
+            } else {
                 Process.killProcess(Process.myPid())
                 exitProcess(10)
             }
