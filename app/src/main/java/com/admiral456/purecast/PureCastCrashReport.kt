@@ -64,7 +64,7 @@ internal object PureCastCrashReport {
             .takeIf { it.isFile && it.length() in 1..MAX_REPORT_BYTES }
             ?.readText(Charsets.UTF_8)
             ?.replace(
-                Regex("""/dlna/media/[^/\\s]+/"""),
+                Regex("""/dlna/media/[^/\s]+/"""),
                 "/dlna/media/[skryto]/"
             )
             ?.take(MAX_REPORT_BYTES.toInt())
