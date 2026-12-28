@@ -1741,6 +1741,23 @@ private fun PureCastScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        PureCastCrashReport.read(appContext)?.let { previousCrash ->
+                            OutlinedButton(
+                                onClick = {
+                                    appContext.getSystemService(ClipboardManager::class.java)
+                                        .setPrimaryClip(
+                                            ClipData.newPlainText(
+                                                "PureCast poslední pád",
+                                                previousCrash
+                                            )
+                                        )
+                                    status = "Záznam posledního pádu PureCast je zkopírovaný."
+                                    isError = false
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp)
+                            ) { Text("Zkopírovat záznam posledního pádu") }
+                        }
                     }
                 }
             }
