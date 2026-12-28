@@ -18,6 +18,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +51,10 @@ fun MediaGalleryTile(
     canAddToQueue: Boolean,
     hasSharedQueue: Boolean,
     canAddToSharedQueue: Boolean,
+    canCreateTvCopy: Boolean,
+    isCreatingTvCopy: Boolean,
+    tvCopyProgress: Int,
+    onCreateTvCopy: () -> Unit,
     onRemove: () -> Unit,
     onPlayDlna: () -> Unit,
     onPlayBrowser: () -> Unit,
@@ -179,6 +184,32 @@ fun MediaGalleryTile(
                     )
                 } else {
                     Text("Přehrát přímo přes DLNA")
+                }
+            }
+            if (file.isVideo) {
+                OutlinedButton(
+                    onClick = onCreateTvCopy,
+                    enabled = canCreateTvCopy && !isCreatingTvCopy,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                ) {
+                    if (isCreatingTvCopy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(17.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    Text(
+                        if (isCreatingTvCopy) "Vytvářím kopii $tvCopyProgress %"
+                        else "Vytvořit kopii pro LG TV"
+                    )
+                }
+                if (isCreatingTvCopy) {
+                    Text(
+                        "Originál zůstává beze změny. Telefon během převodu nech zapnutý.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
                 }
             }
             if (canPlayBrowser) {
