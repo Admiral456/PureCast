@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem as TransformerMediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -35,6 +36,7 @@ import kotlin.coroutines.resumeWithException
  * video with the phone's hardware MediaCodec pipeline, drops frames above 60 fps,
  * keeps the original resolution, and writes a normal MP4 with HEVC/AAC tracks.
  */
+@OptIn(UnstableApi::class)
 object TvCompatibleVideoCopy {
     const val TARGET_FRAME_RATE = 60
     const val TARGET_4K_BITRATE_BITS_PER_SECOND = 35_000_000
