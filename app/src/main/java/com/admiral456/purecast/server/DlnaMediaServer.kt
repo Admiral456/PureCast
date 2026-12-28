@@ -640,10 +640,11 @@ class DlnaMediaServer(private val context: Context) : Closeable {
         val udn = deviceUdn ?: error("MediaServer is not running")
         val address = localAddress?.hostAddress.orEmpty()
         return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
-            "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">" +
+            "<root xmlns=\"urn:schemas-upnp-org:device-1-0\" xmlns:dlna=\"urn:schemas-dlna-org:device-1-0\">" +
             "<specVersion><major>1</major><minor>0</minor></specVersion>" +
             "<URLBase>$base/</URLBase>" +
             "<device><deviceType>${DlnaSsdpProtocol.DEVICE_TYPE}</deviceType>" +
+            "<dlna:X_DLNADOC>DMS-1.50</dlna:X_DLNADOC><dlna:X_DLNACAP/>" +
             "<friendlyName>PureCast – telefon</friendlyName>" +
             "<manufacturer>PureCast</manufacturer><manufacturerURL>https://github.com/Admiral456/PureCast</manufacturerURL>" +
             "<modelDescription>Lokální knihovna fotografií a videí z telefonu</modelDescription>" +
@@ -843,7 +844,7 @@ class DlnaMediaServer(private val context: Context) : Closeable {
     }
 
     private fun serverHeader(): String =
-        "Android/${Build.VERSION.RELEASE} UPnP/1.0 PureCast/${BuildConfig.VERSION_NAME}"
+        "Android/${Build.VERSION.RELEASE} UPnP/1.0 DLNADOC/1.50 PureCast/${BuildConfig.VERSION_NAME}"
 
     private fun pruneSubscriptions() {
         val now = System.currentTimeMillis()
@@ -931,7 +932,13 @@ class DlnaMediaServer(private val context: Context) : Closeable {
   <stateVariable sendEvents="no"><name>SearchCapabilities</name><dataType>string</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>SortCapabilities</name><dataType>string</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_ObjectID</name><dataType>string</dataType></stateVariable>
-  <stateVariable sendEvents="no"><name>A_ARG_TYPE_BrowseFlag</name><dataType>string</dataType></stateVariable>
+  <stateVariable sendEvents="no">
+   <name>A_ARG_TYPE_BrowseFlag</name><dataType>string</dataType>
+   <allowedValueList>
+    <allowedValue>BrowseMetadata</allowedValue>
+    <allowedValue>BrowseDirectChildren</allowedValue>
+   </allowedValueList>
+  </stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_Filter</name><dataType>string</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_Index</name><dataType>ui4</dataType></stateVariable>
   <stateVariable sendEvents="no"><name>A_ARG_TYPE_Count</name><dataType>ui4</dataType></stateVariable>
