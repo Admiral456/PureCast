@@ -21,8 +21,8 @@ android {
         applicationId = "com.admiral456.purecast"
         minSdk = 26
         targetSdk = 36
-        versionCode = 43
-        versionName = "0.41.1"
+        versionCode = 44
+        versionName = "0.41.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
