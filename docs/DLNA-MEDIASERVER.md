@@ -35,3 +35,10 @@ No cloud service is used. The HTTP resource URLs contain a random per-session to
 ## Verification
 
 Pure unit tests cover DIDL-Lite catalog generation, metadata escaping, paging, resource URLs, protocolInfo MIME advertisement, SSDP target matching, GENA callback validation/initial event payloads and ConnectionManager state values. Android CI should compile the app, run unit tests, and package the APK. A successful CI run only verifies the implementation and packaging; physical LG / other TV discovery, folder browsing and real media decoding must still be verified on hardware.
+
+
+## Crash diagnostics
+
+- The app installs a process-wide uncaught-exception handler and writes the last Java/Kotlin crash stack to app-private storage before the default Android handler terminates the process.
+- The in-app `Zkopírovat diagnostiku DLNA` action appends that report to the DLNA request log. The report is stored locally and copied only when the user explicitly requests it.
+- Kernel kills / low-memory kills that do not produce a Java/Kotlin uncaught exception may not create a report; in that case Android bug report / Logcat is still required.
