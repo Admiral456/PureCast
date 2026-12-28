@@ -194,6 +194,12 @@ class DlnaMediaServer(private val context: Context) : Closeable {
                     httpExecutor?.execute {
                         try {
                             handleHttpClient(client)
+                        } catch (error: Exception) {
+                            // A TV may close a video/range request early. An I/O exception
+                            // on a pool thread must never terminate the Android process.
+                            recordDiagnostic(
+                                "HTTP klient ukončil požadavek s chybou: ${error.message ?: error.javaClass.simpleName}"
+                            )
                         } finally {
                             clientSockets.remove(client)
                         }
@@ -576,20 +582,26 @@ class DlnaMediaServer(private val context: Context) : Closeable {
             writeResponse(socket, 404, "Media Not Found", "")
             return
         }
-        val descriptor = try {
-            openMediaDescriptor(media) 
-        } catch (_: Exception) {
-            null
-        }
+        val descriptorResult = runCatching { openMediaDescriptor(media) }
+        val descriptor = descriptorResult.getOrNull()
         if (descriptor == null) {
+            recordDiagnostic(
+                "Zdroj média nelze otevřít (${media.displayName.take(80)}): ${descriptorResult.exceptionOrNull()?.message ?: "poskytovatel vrátil prázdný descriptor"}"
+            )
             writeResponse(socket, 404, "Media Not Available", "")
             return
         }
 
-        recordDiagnostic("TV požádala o ${if (media.isImage) "fotografii" else "video"}: ${media.displayName.take(80)}")
         descriptor.use { asset ->
-            val totalLength = if (asset.length >= 0L) asset.length else media.sizeBytes ?: -1L
-            val rangePlan = RangeRequestPolicy.resolve(request.headers["range"], totalLength)
+            val descriptorLength = asset.length
+            val totalLength = descriptorLength.takeIf { it >= 0L } ?: media.sizeBytes ?: -1L
+            val rangeHeader = request.headers["range"]
+            recordDiagnostic(
+                "TV požádala o ${if (media.isImage) "fotografii" else "video"} ${media.displayName.take(80)}; " +
+                    "metadata=${media.sizeBytes ?: "?"} B, descriptor=${descriptorLength} B, " +
+                    "offset=${asset.startOffset} B, range=${rangeHeader ?: "celý soubor"}"
+            )
+            val rangePlan = RangeRequestPolicy.resolve(rangeHeader, totalLength)
             if (rangePlan.unsatisfiable) {
                 val output = BufferedOutputStream(socket.getOutputStream())
                 output.write(
@@ -623,16 +635,28 @@ class DlnaMediaServer(private val context: Context) : Closeable {
             output.flush()
             if (request.method == "HEAD") return
 
-            val input = asset.createInputStream()
-            input.use { stream ->
-                MediaStreamTransfer.skipExactly(stream, start)
-                if (length >= 0L) {
-                    MediaStreamTransfer.copyExactly(stream, output, length)
-                } else {
-                    stream.copyTo(output, STREAM_BUFFER_SIZE)
+            val transferredBytes = try {
+                val input = asset.createInputStream()
+                input.use { stream ->
+                    MediaStreamTransfer.skipExactly(stream, start)
+                    if (length >= 0L) {
+                        MediaStreamTransfer.copyExactly(stream, output, length)
+                    } else {
+                        stream.copyTo(output, STREAM_BUFFER_SIZE)
+                    }
                 }
+            } catch (error: Exception) {
+                recordDiagnostic(
+                    "Přenos ${media.displayName.take(60)} přerušen po odeslání hlaviček: " +
+                        "${error.message ?: error.javaClass.simpleName}"
+                )
+                throw error
             }
             output.flush()
+            recordDiagnostic(
+                "Přenos dokončen: ${media.displayName.take(60)}, odesláno $transferredBytes B, " +
+                    "celkem ${totalLength.takeIf { it >= 0L } ?: "neznámá délka"} B, HTTP $status"
+            )
         }
     }
 

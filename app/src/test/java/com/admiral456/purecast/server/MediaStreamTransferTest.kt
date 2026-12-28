@@ -24,9 +24,27 @@ class MediaStreamTransferTest {
     fun copiesOnlyTheRequestedRangeLength() {
         val output = ByteArrayOutputStream()
 
-        MediaStreamTransfer.copyExactly(ByteArrayInputStream(byteArrayOf(1, 2, 3, 4, 5)), output, 3)
+        val copied = MediaStreamTransfer.copyExactly(
+            ByteArrayInputStream(byteArrayOf(1, 2, 3, 4, 5)),
+            output,
+            3
+        )
 
+        assertEquals(3L, copied)
         assertArrayEquals(byteArrayOf(1, 2, 3), output.toByteArray())
+    }
+
+    @Test
+    fun zeroLengthTransferReturnsZeroWithoutChangingOutput() {
+        val output = ByteArrayOutputStream()
+        val copied = MediaStreamTransfer.copyExactly(
+            ByteArrayInputStream(byteArrayOf(1, 2, 3)),
+            output,
+            0
+        )
+
+        assertEquals(0L, copied)
+        assertArrayEquals(byteArrayOf(), output.toByteArray())
     }
 
     @Test
