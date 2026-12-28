@@ -1675,10 +1675,19 @@ private fun PureCastScreen(
                         ) { Text("Zastavit sdílení knihovny") }
                         OutlinedButton(
                             onClick = {
-                                val report = dlnaMediaServer.diagnosticsText()
+                                val dlnaReport = dlnaMediaServer.diagnosticsText()
+                                val crashReport = PureCastCrashReport.read(appContext)
+                                val report = buildString {
+                                    append(dlnaReport)
+                                    append("\\n\\n--- Poslední pád aplikace ---\\n")
+                                    append(
+                                        crashReport
+                                            ?: "Není uložený žádný zachycený pád Java/Kotlin. Pokud Android ukončil proces kvůli nedostatku paměti, tento záznam nemusí vzniknout."
+                                    )
+                                }
                                 appContext.getSystemService(ClipboardManager::class.java)
-                                    .setPrimaryClip(ClipData.newPlainText("PureCast DLNA", report))
-                                status = "Diagnostika DLNA je zkopírovaná. Vlož ji sem do chatu."
+                                    .setPrimaryClip(ClipData.newPlainText("PureCast DLNA a crash", report))
+                                status = "Diagnostika DLNA a poslední pád aplikace jsou zkopírované."
                                 isError = false
                             },
                             enabled = busyLabel == null,
@@ -1686,7 +1695,7 @@ private fun PureCastScreen(
                             shape = RoundedCornerShape(14.dp)
                         ) { Text("Zkopírovat diagnostiku DLNA") }
                         Text(
-                            "Když TV znovu napíše, že je zařízení odpojeno, nech sdílení zapnuté a zkopíruj diagnostiku.",
+                            "Diagnostika nyní obsahuje i poslední zachycenou chybu, pokud Android aplikaci ukončil výjimkou.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
