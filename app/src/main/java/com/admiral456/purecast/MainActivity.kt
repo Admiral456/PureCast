@@ -1679,7 +1679,7 @@ private fun PureCastScreen(
                                 val crashReport = PureCastCrashReport.read(appContext)
                                 val report = buildString {
                                     append(dlnaReport)
-                                    append("\\n\\n--- Poslední pád aplikace ---\\n")
+                                    append("\n\n--- Poslední pád aplikace ---\n")
                                     append(
                                         crashReport
                                             ?: "Není uložený žádný zachycený pád Java/Kotlin. Pokud Android ukončil proces kvůli nedostatku paměti, tento záznam nemusí vzniknout."
