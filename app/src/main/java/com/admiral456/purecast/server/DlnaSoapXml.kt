@@ -58,8 +58,16 @@ internal object DlnaSoapXml {
             "http://apache.org/xml/features/nonvalidating/load-external-dtd",
             false
         )
-        setAttributeIfSupported(factory, XMLConstants.ACCESS_EXTERNAL_DTD, "")
-        setAttributeIfSupported(factory, XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+        setAttributeIfSupported(
+            factory,
+            "http://javax.xml.XMLConstants/property/accessExternalDTD",
+            ""
+        )
+        setAttributeIfSupported(
+            factory,
+            "http://javax.xml.XMLConstants/property/accessExternalSchema",
+            ""
+        )
         runCatching { factory.isXIncludeAware = false }
         runCatching { factory.isExpandEntityReferences = false }
 
